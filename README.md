@@ -6,6 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![GitHub release](https://img.shields.io/github/v/release/nanaism/yomiyasu)](https://github.com/nanaism/yomiyasu/releases)
+[![Try yomiyasu（よみやす）日本語推敲 on Socialistic](https://socialistic.ai/api/embed/yomiyasu-3f8aaf?lang=ja)](https://socialistic.ai/ja/skill/yomiyasu-3f8aaf?utm_source=github&utm_medium=readme&utm_campaign=20261203-trending-skills-active-repos&utm_content=badge)
 
 [English](./README.en.md)
 
@@ -145,6 +146,8 @@ yomiyasu は太字を外し、比喩の動詞（`静かに壊れます`、`地�
 1.1.2 までの README に載せていた After は、原文にない内容（例1の「高品質な行政サービス」、例2の「サーバーの再起動」）を足していました。2.0.0 は原文から決められない所の多くを作り足さずに残すので、After の変化は小さくなっています。ただし例1の`意思決定OS`は書き手に尋ねずに読みの1つを選んで言い換えています。
 
 ## インストール
+
+手元へ導入する前に動きを確かめたい場合は、[ブラウザ上で yomiyasu の推敲と検査を試せます](https://socialistic.ai/ja/skill/yomiyasu-3f8aaf?utm_source=github&utm_medium=readme&utm_campaign=20261203-trending-skills-active-repos&utm_content=hyperlink)。
 
 ### 1. `npx skills add`（推奨）
 
