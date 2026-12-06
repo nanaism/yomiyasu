@@ -30,6 +30,8 @@ If your environment cannot load the full skill, two versions built from it are p
 
 ## Install
 
+For ChatGPT and Codex packaging, see [ChatGPT and Codex](./docs/openai.md) (Japanese). The builder packages the existing skill unchanged as a portable plugin or a standalone skill ZIP; availability depends on the product and account.
+
 The install commands are the same as in the [Japanese README](./README.md#インストール), which also lists the update command for each method.
 
 ```bash

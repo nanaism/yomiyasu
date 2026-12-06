@@ -146,6 +146,8 @@ yomiyasu は太字を外し、比喩の動詞（`静かに壊れます`、`地�
 
 ## インストール
 
+ChatGPT 向けのプラグイン・単体スキルの ZIP の作り方と利用条件は、[ChatGPT と Codex で使う](./docs/openai.md) を参照してください。既存の文章ルールをそのまま配布します。
+
 ### 1. `npx skills add`（推奨）
 
 ```bash

@@ -14,6 +14,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  openai-packages:
+    name: Build portable OpenAI packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.9"
+      - name: Test the archives and extracted tools
+        run: python -m unittest discover -s tests -p test_openai_package.py -v
+      - name: Build plugin and standalone skill ZIPs
+        run: python scripts/package_openai.py --output "${{ runner.temp }}/openai-packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openai-packages
+          path: ${{ runner.temp }}/openai-packages/*.zip
+          if-no-files-found: error
+
   twins:
     name: Copies in skills/yomiyasu match
     runs-on: ubuntu-24.04
