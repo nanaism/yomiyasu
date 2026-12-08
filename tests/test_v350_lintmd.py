@@ -76,8 +76,17 @@ class FenceInContainersTests(unittest.TestCase):
                 self.assertEqual(lines_of(text), [4])
 
     def test_tab_stops_in_a_quoted_list_include_the_quote_prefix(self):
-        self.assertEqual(kinds("> - ```\n> \tcode\n>   text\n")[2], "code")
-        self.assertEqual(kinds("> 1. ```\n> \tcode\n>    text\n")[2], "quote")
+        for prefix in (">\t", "> \t"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(kinds(f"> - ```\n{prefix}code\n>   text\n")[2], "code")
+                self.assertEqual(kinds(f"> 1. ```\n{prefix}code\n>    text\n")[2], "quote")
+
+    def test_tab_after_the_list_marker_sets_the_fence_indent(self):
+        self.assertEqual(kinds("> 1.\t```\n> \t code\n>    text\n")[2], "quote")
+        self.assertEqual(kinds("> 1.\t```\n> \t    code\n>       text\n")[2], "code")
+
+    def test_tab_indented_closing_marker_keeps_older_reading(self):
+        self.assertEqual(kinds("- ```\n\t```\n  text\n")[2], "code")
 
     def test_closed_fence_in_list_item(self):
         text = "- 手順\n  ```\n  - " + SENTENCE + "\n  ```\n  " + SENTENCE + "\n"

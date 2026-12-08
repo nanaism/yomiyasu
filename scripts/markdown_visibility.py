@@ -350,6 +350,14 @@ def _quote_prefix_end(raw: str, count: int) -> int | None:
     return pos
 
 
+def _fence_indent(raw: str, quote_end: int, prefix_end: int) -> int:
+    """List indent in columns. A quote marker uses just one column of a following tab."""
+    quote = raw[:quote_end]
+    if quote.endswith("\t"):
+        quote = quote[:-1] + " "
+    return len(raw[:prefix_end].expandtabs(4)) - len(quote.expandtabs(4))
+
+
 def _fence_inner_start(raw: str, quotes: int, indent: int) -> int | None:
     """Content start of a row inside an open fence whose containers are known.
 
@@ -364,11 +372,7 @@ def _fence_inner_start(raw: str, quotes: int, indent: int) -> int | None:
     rest = raw[pos:]
     lead = len(rest) - len(rest.lstrip(' \t'))
     if lead < indent and lead < len(rest):
-        quote_columns = len(raw[:pos].expandtabs(4))
-        if len(raw[: pos + lead].expandtabs(4)) - quote_columns < indent:
-            return None
-        # Keep the tab visible to _closes_fence, which accepts only spaces.
-        return pos
+        return pos if _fence_indent(raw, pos, pos + lead) >= indent else None
     return pos + min(indent, lead)
 
 
@@ -679,7 +683,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 opened = _quote_prefix_end(raw, depth)
                 indent = None
                 if opened is not None and opened <= prefix and (list_item or opened == prefix):
-                    indent = prefix - opened
+                    indent = _fence_indent(raw, opened, prefix) if list_item else 0
                 fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None)
             elif _columns(content) >= 4 and (current is None or current['kind'] == 'code'):
                 kind = 'code'
