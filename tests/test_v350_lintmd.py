@@ -87,6 +87,7 @@ class FenceInContainersTests(unittest.TestCase):
 
     def test_tab_indented_closing_marker_keeps_older_reading(self):
         self.assertEqual(kinds("- ```\n\t```\n  text\n")[2], "code")
+        self.assertEqual(lines_of("-\t```text\n \t```\n    " + SENTENCE + "\n"), [3])
 
     def test_closed_fence_in_list_item(self):
         text = "- 手順\n  ```\n  - " + SENTENCE + "\n  ```\n  " + SENTENCE + "\n"
