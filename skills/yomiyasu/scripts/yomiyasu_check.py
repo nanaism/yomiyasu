@@ -15,7 +15,7 @@ mail（メール・チャット）と paper（論文・研究レポート）も�
 """
 
 from __future__ import annotations
-__version__ = "3.4.1"
+__version__ = "3.5.0"
 
 import sys
 
@@ -47,6 +47,12 @@ from collections.abc import Callable, Iterable, Sequence  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import FrameType, ModuleType  # noqa: E402
 from typing import NoReturn, Optional, Protocol, Tuple  # noqa: E402
+
+# 登録のロックを持つ間は、OS の排他ロックもかける（プロセスが終われば OS が外す）
+if sys.platform == "win32":
+    import msvcrt  # noqa: E402
+else:
+    import fcntl  # noqa: E402
 
 ChildResult = Tuple[str, Optional[int], Optional[bytes], str, int, Optional[str]]
 
@@ -1335,6 +1341,12 @@ def _same_inputs(recorded: object, current: Sequence[_Input | None]) -> bool:
     return sorted(str(item.get("text_sha256")) for item in recorded) == sorted(item.text_sha256 for item in actual)
 
 
+def _same_text_input(recorded: object, current: _Input | None) -> bool:
+    """記録の原文と今の原文の本文が同じか（改行の形などバイト列だけが違う写しも同じとみなす）。"""
+    return (isinstance(recorded, dict) and current is not None
+            and isinstance(recorded.get("text_sha256"), str) and recorded["text_sha256"] == current.text_sha256)
+
+
 def _same_origin(record: dict, mode: str, source: _Input | None, materials: list[_Input]) -> bool:
     """同じモードで、同じ原文と同じ資料の集まり（新規作成では同じ資料の集まり）の記録か。推敲でも資料の集まりを比べる
     （資料つきの run のあと、資料を外して run し直したときに同じ実行につながないため）。"""
@@ -1407,9 +1419,20 @@ def _link(state: str, run_id: str | None, new_run: bool, mode: str, source: _Inp
         if latest is not None and not _same_origin(latest, mode, source, materials):
             return None, ("別の原文の実行IDです（--run-id {}）。この実行の記録は、モード、原文、資料の集まりのどれかが違います。"
                           "この原文で検査するときは、--run-id を外すか、別の実行IDを指定してください。".format(run_id))
+        start = _read_record(str(Path(run_dir, 'start.json'))) if latest is None and mode == "rewrite" else None
+        if (start is not None and start.get("format") == "yomiyasu-check-start"
+                and start.get("record_digest") == _record_digest(start)
+                and not _same_inputs([(start.get("inputs") or {}).get("source")], [source])
+                and not _same_text_input((start.get("inputs") or {}).get("source"), source)):
+            # start で登録した実行の、まだ記録のない回も、登録した原文と照らす
+            return None, ("別の原文の実行IDです（--run-id {}）。この実行は start で別の原文（または登録のあとに変わった原文）を"
+                          "登録しています。この原文で検査するときは、start で登録し直すか、--run-id を外してください。".format(run_id))
         numbers = _attempt_numbers(run_dir)
         return {"run_id": run_id, "attempt": (numbers[-1] + 1) if numbers else 1}, None
     if not new_run:
+        changed = _changed_registration(state, source)
+        if changed is not None:
+            return None, _changed_message(state, changed, cwd)
         armed = _armed_for_source(state, source)
         if armed is not None:
             numbers = _attempt_numbers(str(Path(runs, armed['run_id'])))
@@ -3070,7 +3093,7 @@ def _run_impl(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if source_problem:
                 _error(source_problem)
                 return 2
-            armed = _armed_for_source(state_for_start, current_source, args.run_id)
+            armed = _armed_for_source(state_for_start, current_source, args.run_id, by_path=True)
             snapshot_id, original_snapshot = _start_snapshot(
                 state_for_start, args.source[0], args.run_id or (armed["run_id"] if armed else None), cwd)
         if original_snapshot is None:
@@ -4739,13 +4762,43 @@ def armed_entries(state: str) -> list[dict]:
     return entries
 
 
-_ARMED_STALE = 10          # これより古いロックは、落ちたプロセスの残りとみなして取り直す（秒）
+_ARMED_STALE = 10          # これより古いロックは、落ちたプロセスの残りかを確かめ、残りなら取り直す（秒）
 _ARMED_WAIT_HOOK = 2.0     # フックが待つ上限（秒。フックの予算の中で）
 _ARMED_WAIT_CLI = _ARMED_STALE + 2.0   # check の start、run、end が待つ上限。残ったロックを取り直せるように古さの上限より長くする
 
 
+def _os_lock(fd: int) -> bool | None:
+    """開いたロックのファイルに、待たずに OS の排他ロックをかける。取れたら True、ほかのプロセスが持っていれば False、
+    このファイルシステムでかけられなければ None（そのときは時間だけで古さを決める）。"""
+    try:
+        if sys.platform == "win32":
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if isinstance(error, (BlockingIOError, PermissionError)) or error.errno in (errno.EAGAIN, errno.EACCES,
+                                                                                    errno.EDEADLK):
+            return False
+        return None
+    return True
+
+
+def _os_unlock(fd: int) -> None:
+    """Windows では、閉じる前にロックを外す（閉じたときに OS が外すのは遅れることがある）。POSIX では閉じれば外れる。"""
+    if sys.platform == "win32":
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+
+
 class _ArmedLock(object):
-    """budget は time.monotonic() による締切（フック。2秒まで待つ）。None は check のコマンドで、12秒まで待つ。"""
+    """budget は time.monotonic() による締切（フック。2秒まで待つ）。None は check のコマンドで、12秒まで待つ。
+
+    ロックは O_EXCL で作るファイル（持つ間だけある）で、持つ間はそのファイルに OS の排他ロックもかける。更新から10秒を
+    超えたロックは、OS のロックを取れたとき（持っていたプロセスが終わっている）だけ消して取り直す。使用中のロックは、
+    古く見えても消さない。"""
     def __init__(self, state: str, run_id: str, budget: float | None = None, source: bool = False) -> None:
         if _run_id_problem(run_id):
             raise ValueError("run_id")
@@ -4753,6 +4806,36 @@ class _ArmedLock(object):
         self.deadline = (min(time.monotonic() + _ARMED_WAIT_HOOK, budget) if budget is not None
                          else time.monotonic() + _ARMED_WAIT_CLI)
         self.identity = None
+        self.handle = -1
+
+    def _take_over(self) -> bool:
+        """古く見えるロックを確かめる。持っていたプロセスが終わっていれば消して True（作り直す）。使用中なら False。
+        消す前に、OS のロックを取ったファイルが今もその名前のファイルかを確かめる（ほかのプロセスが先に作り直していれば
+        消さない）。POSIX では OS のロックを持ったまま消す。Windows では開いたファイルを消せないので、外してから消す。"""
+        try:
+            fd = os.open(self.path, os.O_RDONLY)
+        except PermissionError:
+            if _busy_on_windows():
+                raise  # 消している途中のロック。呼んだ側が使用中とみなして待ち直す
+            fd = -1    # POSIX でほかの OS ユーザーのロックを開けない。3.4.1 と同じく、古さだけで消す
+        try:
+            if fd >= 0:
+                held = _os_lock(fd)
+                if held is False:
+                    return False
+                info = os.fstat(fd)
+                current = Path(self.path).stat()
+                if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+                    return True
+                if sys.platform == "win32":
+                    _os_unlock(fd)
+                    os.close(fd)
+                    fd = -1
+            Path(self.path).unlink()
+            return True
+        finally:
+            if fd >= 0:
+                os.close(fd)
 
     def __enter__(self) -> _ArmedLock:
         denied = refused = 0
@@ -4762,9 +4845,13 @@ class _ArmedLock(object):
                 try:
                     info = os.fstat(fd)
                     self.identity = (info.st_dev, info.st_ino)
-                    os.close(fd)
+                    # OS のロックをかけられないとき（ファイルシステムが対応していないなど）は、3.4.1 と同じくファイルの
+                    # 有無と古さだけで守る
+                    self.handle = fd
+                    _os_lock(fd)
                 except BaseException:
                     # 作った直後に止められても（フックの時間切れなど）、ロックを残さない
+                    self.handle = -1
                     try:
                         os.close(fd)
                     except OSError:
@@ -4778,10 +4865,9 @@ class _ArmedLock(object):
             except FileExistsError:
                 denied = 0  # ほかのプロセスがロックを持っている（拒まれ続けているのではない）
                 try:
-                    if time.time() - Path(self.path).stat().st_mtime > _ARMED_STALE:
-                        Path(self.path).unlink()
+                    if time.time() - Path(self.path).stat().st_mtime > _ARMED_STALE and self._take_over():
                         continue
-                    refused = 0  # まだ新しいロック（使用中）。古いロックで続けて拒まれた数はここで切る
+                    refused = 0  # まだ新しいロックか、古く見えても使用中のロック。古いロックで続けて拒まれた数はここで切る
                 except FileNotFoundError:
                     continue
                 except PermissionError:
@@ -4811,12 +4897,32 @@ class _ArmedLock(object):
         raise TimeoutError("armed_lock")
 
     def __exit__(self, *unused: object) -> None:
+        fd, self.handle = self.handle, -1
         try:
-            info = Path(self.path).stat()
-            if (info.st_dev, info.st_ino) == self.identity:
-                Path(self.path).unlink()
-        except FileNotFoundError:
-            pass
+            if fd >= 0 and sys.platform == "win32":
+                # Windows では開いたファイルを消せないので、外して閉じてから消す
+                _os_unlock(fd)
+                os.close(fd)
+                fd = -1
+            for attempt in range(_REPLACE_TRIES):
+                try:
+                    info = Path(self.path).stat()
+                    if (info.st_dev, info.st_ino) == self.identity:
+                        Path(self.path).unlink()
+                    break
+                except FileNotFoundError:
+                    break
+                except PermissionError:
+                    # Windows で、古く見えたロックを確かめるほかのプロセスが一瞬開いている。待って消し直し、それでも
+                    # 消せなければ残す（OS のロックは外れているので、古くなれば次のプロセスが取り直す）
+                    if not _busy_on_windows():
+                        raise
+                    if attempt == _REPLACE_TRIES - 1:
+                        break
+                    time.sleep(_REPLACE_WAIT)
+        finally:
+            if fd >= 0:
+                os.close(fd)
 
 
 def _armed_write(state: str, entry: dict) -> None:
@@ -4898,26 +5004,54 @@ def start_run(state: str, source_path: str, final_path: str | None = None, run_i
                 raise ValueError("すでにある実行IDです。")
             folder = _ensure_dir(state, "runs")
             run_dir = str(Path(folder, run_id))
+            # 新しい登録を書き終えてから、同じ原文の前の登録を終える。途中で書けなければ、この start が作ったもの
+            # （start の記録、索引、登録、空になった実行のフォルダ）だけを消す。前の登録は有効なまま残り、同じ実行IDで
+            # やり直せる。ほかの登録と共有する原文の写しは消さない
+            others = [old["run_id"] for old in armed_entries(state) if old["status"] != "ended"
+                      and _armed_place(old["targets"]["source"]["path"]) == _armed_place(source.path)]
             Path(run_dir).mkdir(448)
-            _put_snapshots(_ensure_dir(state, "inputs"), [source])
-            _write_atomic(str(Path(run_dir, 'start.json')),
-                          (json.dumps(record, ensure_ascii=True, indent=1) + "\n").encode("ascii"))
-            key = _sha256(_place(source.path).encode("utf-8", "surrogateescape"))
-            _touch(_ensure_dir(state, "index", "starts", key), _stamp(moment) + "." + run_id)
-            for old in armed_entries(state):
-                if old["status"] != "ended" and _armed_place(old["targets"]["source"]["path"]) == _armed_place(source.path):
+            made = []
+            try:
+                _put_snapshots(_ensure_dir(state, "inputs"), [source])
+                made.append(str(Path(run_dir, 'start.json')))
+                _write_atomic(made[-1], (json.dumps(record, ensure_ascii=True, indent=1) + "\n").encode("ascii"))
+                key = _sha256(_place(source.path).encode("utf-8", "surrogateescape"))
+                index = _ensure_dir(state, "index", "starts", key)
+                made.append(str(Path(index, _stamp(moment) + "." + run_id)))
+                _touch(index, _stamp(moment) + "." + run_id)
+                _armed_log(entry, "start", "started", int((time.monotonic() - started) * 1000))
+                made.append(str(Path(state, 'armed', run_id + '.json')))
+                _armed_write(state, entry)
+                for other in others:
                     def end_old(current: dict) -> object:
                         if current["status"] == "ended":
                             return False
                         current["status"], current["status_reason"] = "ended", "superseded"
                         _armed_log(current, "start", "ended:superseded")
-                    armed_update(state, old["run_id"], end_old)
-            _armed_log(entry, "start", "started", int((time.monotonic() - started) * 1000))
-            _armed_write(state, entry)
+                    armed_update(state, other, end_old)
+            except BaseException:
+                for path in reversed(made):
+                    try:
+                        Path(path).unlink()
+                    except OSError:
+                        pass
+                try:
+                    Path(run_dir).rmdir()
+                except OSError:
+                    pass
+                raise
     return entry
 
 
-def _armed_for_source(state: str, source: _Input | None, run_id: str | None = None, new_run: bool = False) -> dict | None:
+def _registered_text(target: dict, source: _Input) -> bool:
+    """原文が登録したときの原文と同じか（バイト列か本文のハッシュが同じ）。"""
+    return source.sha256 == target["sha256"] or source.text_sha256 == target["text_sha256"]
+
+
+def _armed_for_source(state: str, source: _Input | None, run_id: str | None = None, new_run: bool = False,
+                      by_path: bool = False) -> dict | None:
+    """原文の登録（終えていないもの）。run_id がなければ、同じ中身の原文の登録（別のパスの写しでもよい）を探す。
+    by_path は、原文を直接直すとき（中身は変わっている）に、同じパスの登録も候補にする。"""
     if new_run or source is None or not state or not _path_matches(Path(state, 'armed').is_dir):
         return None
     candidates = []
@@ -4928,11 +5062,44 @@ def _armed_for_source(state: str, source: _Input | None, run_id: str | None = No
             matches = entry["run_id"] == run_id
         else:
             target = entry["targets"]["source"]
-            matches = ((source.path and _armed_place(source.path) == _armed_place(target["path"]))
+            same_place = bool(source.path) and _armed_place(source.path) == _armed_place(target["path"])
+            matches = ((same_place and (by_path or _registered_text(target, source)))
                        or source.sha256 == target["sha256"])
         if matches:
             candidates.append(entry)
     return candidates[0] if len(candidates) == 1 else None
+
+
+def _changed_registration(state: str, source: _Input | None) -> dict | None:
+    """同じパスで登録した原文が、登録のあとに変わっていれば、その登録（終えていないもの）。変わった原文を前の
+    実行IDにつながないために使う（原文を直接直すときは、登録のときの写しを原文に使うので当たらない）。"""
+    if source is None or not source.path or not state or not _path_matches(Path(state, 'armed').is_dir):
+        return None
+    for entry in armed_entries(state):
+        target = entry["targets"]["source"]
+        if (entry["status"] != "ended" and _armed_place(source.path) == _armed_place(target["path"])
+                and not _registered_text(target, source)):
+            return entry
+    return None
+
+
+def _changed_message(state: str, changed: dict, cwd: str) -> str:
+    """_changed_registration に当たった run の誤りの文。
+
+    状態フォルダが、同じ作業ディレクトリで --state-dir を省いた start が選ぶフォルダと違うときは、start に付ける
+    --state-dir を書く（別の場所に登録し直さないため。フックの案内と同じ考え）。登録がセッションにつながっている
+    （フックが返答の終わりに照合する）ときは、--new-run を勧めない。--new-run の記録は登録の実行IDにつながらず、
+    フックの照合が済まないため、そう書いて start だけを案内する。
+    """
+    import shlex
+    message = ("原文が、登録したとき（実行ID {}）から変わっています。変わった原文の検査を前の登録につなげないため、"
+               "検査を実行しませんでした。この原文で検査するときは、start で登録し直してください。").format(changed["run_id"])
+    if _place(state) != _place(state_dir_for(cwd)):
+        message += "yomiyasu_check.py の start には --state-dir {} を付けてください。".format(shlex.quote(state))
+    if changed.get("session_id") is not None and changed.get("host") is not None:
+        return message + ("この登録は、返答を終えるときにフックが照合します。--new-run を付けた検査はこの登録につながらず、"
+                          "照合が済みません。")
+    return message + "登録と関係なく検査するときは --new-run を付けてください。"
 
 
 def _start_snapshot(state: str, source_path: str, run_id: str | None = None, cwd: str | None = None) -> tuple[str | None, _Input | None]:
@@ -4983,30 +5150,38 @@ def _limit_label(entry: dict) -> str:
 _RESERVATION_SECONDS = 600   # 中身の無い予約を「検査の途中」とみなす時間（秒。--timeout の既定90秒より十分長い）
 
 
-def _managed_run_count(run_dir: str) -> int:
-    """登録の run の回数。書き終えた記録と、10分以内の中身の無い予約（ほかの run が検査の途中）を数える。
+def _managed_run_counts(run_dir: str) -> tuple[int, int]:
+    """登録の run の回数を、(書き終えた記録, 10分以内の中身の無い予約（ほかの run が検査の途中）) に分けて数える。
 
     止められて finally を通らなかった run の空の予約が、いつまでも回数を使い切らないようにする。"""
-    count = 0
+    done = reserved = 0
     now = time.time()
     for number in _attempt_numbers(run_dir):
         try:
             info = _stat_settled(str(Path(run_dir, 'attempt-{}.json'.format(number))))
         except PermissionError:
-            # Windows で、ほかの run が記録に入れ替えている途中で確かめられない。回数を使ったものとして数え、
+            # Windows で、ほかの run が記録に入れ替えている途中で確かめられない。書き終えた記録として数え、
             # 上限を超えて run を動かさない（POSIX では待ち直さずにここに来て、今までどおり数えない）
             if _busy_on_windows():
-                count += 1
+                done += 1
             continue
         except OSError:
             continue
-        if info.st_size > 0 or now - info.st_mtime < _RESERVATION_SECONDS:
-            count += 1
-    return count
+        if info.st_size > 0:
+            done += 1
+        elif now - info.st_mtime < _RESERVATION_SECONDS:
+            reserved += 1
+    return done, reserved
+
+
+def _managed_run_count(run_dir: str) -> int:
+    """登録の run の回数（書き終えた記録と、検査の途中の予約の合計）。"""
+    return sum(_managed_run_counts(run_dir))
 
 
 def _managed_limit(state: str, entry: dict, ctx: _Context, args: argparse.Namespace, link: dict) -> bool:
     final = ctx.final
+    busy = []
     def check(current: dict) -> object:
         reason = current["status_reason"] if current["status"] == "unverified" else None
         if current["status"] == "ended":
@@ -5015,8 +5190,15 @@ def _managed_limit(state: str, entry: dict, ctx: _Context, args: argparse.Namesp
         assert deadline is not None
         if reason is None and _utc_now() > deadline:
             reason = "deadline"
-        if reason is None and _managed_run_count(str(Path(state, 'runs', current['run_id']))) >= current["limits"]["max_runs"]:
-            reason = "run_limit"
+        if reason is None:
+            done, reserved = _managed_run_counts(str(Path(state, 'runs', current['run_id'])))
+            if done >= current["limits"]["max_runs"]:
+                reason = "run_limit"
+            elif done + reserved >= current["limits"]["max_runs"]:
+                # 書き終えた記録は上限に届いていないが、検査の途中のほかの run の予約で空きがない。この run だけを
+                # 断り、登録は変えない（ほかの run が止まって予約が消えれば、やり直せる）
+                busy.append(True)
+                return False
         if reason is None:
             folder = _ensure_dir(state, "runs", current["run_id"])
             reservation = _reserve_attempt(folder, link["attempt"])
@@ -5026,17 +5208,25 @@ def _managed_limit(state: str, entry: dict, ctx: _Context, args: argparse.Namesp
         current["status"], current["status_reason"] = "unverified", reason
         _armed_log(current, "run", "unverified:" + reason)
     entry = armed_update(state, entry["run_id"], check)
-    if entry["status"] != "unverified":
+    if busy:
+        entry = dict(entry, status="unverified", status_reason="run_busy")
+    elif entry["status"] != "unverified":
         return False
-    message = ("この原稿の管理の上限を超えたので、検査を実行しませんでした（{}）。本文はもう変えず、"
-               "完了報告の「実行しなかった検査」に「最終稿の照合（管理の上限）」と書いてください。"
-               "利用者から新しい依頼があれば、start で登録し直せます。").format(_limit_label(entry))
+    if busy:
+        message = ("この原稿のほかの run が検査の途中で、管理の回数（{}）に空きがないため、検査を実行しませんでした。"
+                   "登録は変えていません。ほかの run が終わったら、この run をもう一度実行してください。ほかの run が記録を"
+                   "書き終えて回数を使い切ったときは、上限の知らせが出ます。").format(
+                       "run {}回まで".format(entry["limits"]["max_runs"]))
+    else:
+        message = ("この原稿の管理の上限を超えたので、検査を実行しませんでした（{}）。本文はもう変えず、"
+                   "完了報告の「実行しなかった検査」に「最終稿の照合（管理の上限）」と書いてください。"
+                   "利用者から新しい依頼があれば、start で登録し直せます。").format(_limit_label(entry))
     token = _status_line("unverified", "run", entry["run_id"], final=final.token(), reason=entry["status_reason"])
     path = str(Path(state, 'armed', entry['run_id'] + '.json'))
     result = {"format": "yomiyasu-check-result", "format_version": 1, "tool_version": __version__, "command": "run",
               "status": "unverified", "status_line": token, "message": message, "run_id": entry["run_id"],
               "attempt": None, "record_path": None, "reason": entry["status_reason"], "armed_path": path,
-              "next": "report_unverified", "fix_count": None, "mode": ctx.mode,
+              "next": "rerun" if busy else "report_unverified", "fix_count": None, "mode": ctx.mode,
               "context": _result_context(ctx), "fail_on_hit": False,
               "meaning_risk_count": None, "fail_on_meaning_risk_count": None,
               "lint": None, "diff": None, "materials": None,
@@ -5228,8 +5418,8 @@ _RECORD_NOTE = ("記録はこのコマンドだけが作ります。同じ権限
                 "見つけるためのもので、改ざんの防止や人の承認の証明にはなりません。")
 _EXIT_CODES = """終了コード:
   0  run: 検査を最後まで実行し、--fail-on の条件に当たらなかった（状態 executed か unrecorded。候補の有無によらない）。verify: 記録と照合が合った（executed）。-h と --version も0。start: 登録した（started）。export: 写しを書いた（exported）。end: 登録を終えた（ended）
-  1  run: --fail-on の条件に当たった（記録は残す）。verify: 記録がない、または記録と合わない（理由は2行目の状態の行と --json の problems）。run: 登録の上限で実行しなかった（unverified）。export: 照合が合わない。end: 登録がない
-  2  使い方か入力の誤り（ファイルを開けない、読まないファイル（作業フォルダの外、名前が点で始まる部分を含むパス）を渡した、UTF-8 として読めない、区切りの誤り、使えない値、原文と最終稿が同じファイル、資料と最終稿が同じ中身、空の最終稿、別の原文の実行ID、語の一覧を読めない（--words のフォルダがない、UTF-8 でない、1万行を超える、flag.txt か flag-patterns.txt に使えない行がある。ファイルの中身の誤りは、ファイルの名前と行番号を出す）、--words と --no-words を一緒に指定した）。何も書かない（状態 not_run）
+  1  run: --fail-on の条件に当たった（記録は残す）。verify: 記録がない、または記録と合わない（理由は2行目の状態の行と --json の problems）。run: 登録の上限で実行しなかった（unverified。ほかの run が検査の途中で回数に空きがないときは reason=run_busy で、登録は変えない）。export: 照合が合わない。end: 登録がない
+  2  使い方か入力の誤り（ファイルを開けない、読まないファイル（作業フォルダの外、名前が点で始まる部分を含むパス）を渡した、UTF-8 として読めない、区切りの誤り、使えない値、原文と最終稿が同じファイル、資料と最終稿が同じ中身、空の最終稿、別の原文の実行ID、登録したあとに同じパスで変わった原文、語の一覧を読めない（--words のフォルダがない、UTF-8 でない、1万行を超える、flag.txt か flag-patterns.txt に使えない行がある。ファイルの中身の誤りは、ファイルの名前と行番号を出す）、--words と --no-words を一緒に指定した）。何も書かない（状態 not_run）
   3  検査の一部を実行できなかった（lint か diff が内部の誤りか時間切れで終わらなかった、途中で最終稿が変わった。状態 partial）か、check の予期しない内部の誤り、出力先が閉じられて結果を最後まで書けなかった"""
 _USAGE = ("yomiyasu_check.py run --final 最終稿 (--source 原文 | --material 資料) [オプション]\n"
           "       yomiyasu_check.py run --stdin [オプション]\n"

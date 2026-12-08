@@ -12,7 +12,7 @@ from collections.abc import Callable
 from types import FrameType, ModuleType
 from typing import NoReturn
 
-__version__ = "3.4.1"
+__version__ = "3.5.0"
 _EVENTS = ("UserPromptExpansion", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd")
 _BUDGETS = {"UserPromptExpansion": 4, "UserPromptSubmit": 4, "PreToolUse": 7,
             "PostToolUse": 7, "Stop": 20, "SessionEnd": 0.8}
@@ -368,10 +368,30 @@ def _limit_label(entry: dict) -> str:
                 entry["status_reason"], "続けさせる回数の上限")
 
 
-def _notice(entry: dict, cwd: str) -> str:
+def _notice(entry: dict, cwd: str, state: str | None = None) -> str:
     return ("yomiyasu: 原稿 {}（実行ID {}）は未確認で終わりました（{}）。最終稿は検査記録と照合できていません。"
             "投稿する前に、yomiyasu_check.py verify で確かめてください。").format(
-                _shown(entry['targets']['source']['path'], cwd), entry['run_id'], _limit_label(entry))
+                _shown(entry['targets']['source']['path'], cwd), entry['run_id'], _limit_label(entry)) + (
+                    _state_note(_state_arguments(state, cwd), 'verify') if state is not None else '')
+
+
+def _state_arguments(state: str, cwd: str) -> str:
+    """案内する yomiyasu_check.py のコマンドに付ける --state-dir の引数（先頭に空白）。
+
+    登録を見つけた状態フォルダが、同じ作業ディレクトリで --state-dir を省いた check が選ぶフォルダ（環境変数
+    YOMIYASU_STATE_DIR、git の最上位の .yomiyasu/ の順。_states の先頭と同じ）と違うときだけ付ける。同じときと、
+    比べられないときは空の文字列（3.4.1 と同じ案内）。空白を含むパスも1つの引数になるよう引用符で囲む。
+    """
+    import shlex
+    placed = _place(state)
+    if placed is None or placed == _place(_states(cwd, '', None)[0]):
+        return ''
+    return ' --state-dir ' + shlex.quote(state)
+
+
+def _state_note(arguments: str, commands: str) -> str:
+    """名前だけを書いた案内のあとに足す文（--state-dir の引数があるときだけ）。"""
+    return "yomiyasu_check.py の {} には{}を付けてください。".format(commands, arguments + ' ') if arguments else ''
 
 
 class WordsOptionError(ValueError):
@@ -407,31 +427,75 @@ def _no_words() -> str:
     return ''
 
 
-def _reason(entry: dict, final: str, v: dict, cwd: str, words: Callable[[], str] = _no_words) -> str:
+def _reason(entry: dict, final: str, v: dict, cwd: str, words: Callable[[], str] = _no_words, state: str | None = None,
+            replaced: bool = False) -> str:
     import shlex
     source = shlex.quote(_shown(entry['targets']['source']['path'], cwd))
     final = shlex.quote(_shown(final, cwd))
     prefix = "yomiyasu（実行ID {}）: ".format(entry['run_id'])
     tail = "実行できない場合は、完了報告の「実行しなかった検査」に書いてください。"
+    # 登録を見つけた状態フォルダが既定と違うときだけ、run と verify に --state-dir を付ける（同じなら空）
+    places = _state_arguments(state, cwd) if state is not None else ''
+    note = _state_note(places, 'run と verify')
     if v['status'] == 'no_record':
         # 語の一覧の引数は、案内する run のコマンドの中に付ける
-        message = ("登録した原稿 {} の最終稿 {} に、検査記録がありません。yomiyasu_check.py run --source {} --final {}{} "
-                   "を実行し、そのあと verify を実行してください。").format(source, final, source, final, words()) + tail
+        verify = "yomiyasu_check.py verify --final {}{}".format(final, places) if places else "verify"
+        message = ("登録した原稿 {} の最終稿 {} に、検査記録がありません。yomiyasu_check.py run --source {} --final {}{}{} "
+                   "を実行し、そのあと {} を実行してください。").format(source, final, source, final, words(), places, verify) + tail
+    elif v['status'] == 'final_changed' and replaced:
+        # 登録した原文が今のファイルと違うと、run は原文が変わったとして止まる。run をくり返させず、start で登録し直させる
+        message = ("最終稿 {} が、最後に検査した本文と違います。原稿 {} も、登録したときの原文から変わっているので、"
+                   "このままの run はこの登録につながりません。yomiyasu_check.py start --source {}{} で登録し直し、"
+                   "そのあと run と verify を実行してください。").format(final, source, source, places) + (
+                       _words_note(words()) + note + tail)
     elif v['status'] == 'final_changed':
         message = ("最終稿 {} が、最後に検査した本文と違います（検査のあとに書き換えがありました）。run をもう一度実行し、"
-                   "そのあと verify を実行してください。").format(final) + _words_note(words()) + tail
+                   "そのあと verify を実行してください。").format(final) + _words_note(words()) + note + tail
     elif v['status'] == 'incomplete':
         names = [name for name in ('lint', 'diff', 'materials') if any(
             p['code'] in ('missing_check', 'check_target') and p['detail'].startswith(name) for p in v['problems'])]
         message = ("検査記録に {} の結果がありません。run をもう一度実行してください。".format('、'.join(names))
-                   + _words_note(words()) + tail)
+                   + _words_note(words()) + note + tail)
     elif v['status'] == 'tool_changed':
-        message = "記録のあとで検査スクリプトが変わりました。run をもう一度実行してください。" + _words_note(words()) + tail
+        message = "記録のあとで検査スクリプトが変わりました。run をもう一度実行してください。" + _words_note(words()) + note + tail
     else:
         # These verify messages are fixed text, never report excerpts or exception messages.
-        message = "最終稿 {}: {}".format(final, v['message'])
+        message = "最終稿 {}: {}".format(final, v['message']) + note
     return prefix + message + "\n（yomiyasu のフックが続けさせるのは、あと {} 回までです。）".format(
         max(0, entry['limits']['max_stop_blocks'] - entry['counters']['stop_blocks']))
+
+
+def _source_text_changed(check: ModuleType, target: dict, path: str) -> bool | None:
+    """パスのファイルが、登録した原文（target）とバイト列も本文も違うか（check の _registered_text の逆）。読めないときは None。"""
+    import hashlib
+    try:
+        data = _read_text(path)
+    except (OSError, ValueError):
+        return None
+    return hashlib.sha256(data).hexdigest() != target['sha256'] and check.text_sha256_of(data) != target['text_sha256']
+
+
+def _still_registered(check: ModuleType, state: str, entry: dict, path: str) -> bool:
+    """同じ原稿をもう一度頼まれたとき、この登録のままにするか（偽なら登録し直す）。
+
+    登録し直すのは、照合を終えた登録（checked か unverified）で、原稿の中身が登録した原文と違い、しかもその実行が
+    原稿のパスを最終稿にしていない（原文を直接直していない）ときだけ。照合の途中の登録（active）と、原文を直接直す
+    形の登録は、原稿の違いがエージェントの書き換えかもしれないので、3.4.1 と同じく登録し直さない。
+    """
+    if entry['status'] == 'active' or not _source_text_changed(check, entry['targets']['source'], path):
+        return True
+    placed = _place(path)
+    finals = [entry['targets']['final']] + sorted(check.run_known_texts(state, entry['run_id'])[1])
+    return any(final is not None and _place(final) == placed for final in finals)
+
+
+def _source_replaced(check: ModuleType, entry: dict, final: str) -> bool:
+    """登録した原文のパスのファイルが、登録したときの原文と違うか（原文を直接直す形は除く。run が原文の変化で止まる形）。"""
+    path = entry['targets']['source']['path']
+    placed = _place(path)
+    if placed is None or placed == _place(final):
+        return False
+    return bool(_source_text_changed(check, entry['targets']['source'], path))
 
 
 def _stop(check: ModuleType, state: str, entry: dict, data: dict, host: str, session: str, cwd: str, started: float, budget: float, words: Callable[[], str] = _no_words) -> dict:
@@ -443,7 +507,7 @@ def _stop(check: ModuleType, state: str, entry: dict, data: dict, host: str, ses
         if current['status'] == 'unverified':
             if current['notified']:
                 return False
-            response['systemMessage'] = _notice(current, cwd)
+            response['systemMessage'] = _notice(current, cwd, state)
             current['notified'] = True
             _log(current, 'Stop', 'unverified:' + current['status_reason'], started, data.get('stop_hook_active', False))
             return
@@ -463,6 +527,16 @@ def _stop(check: ModuleType, state: str, entry: dict, data: dict, host: str, ses
             return
         v = check.verify_quick(state, final_path=final, run_id=current['run_id'], since=current['created_at'])
         if v['status'] == 'executed':
+            # verify が読んだあとに最終稿が書き換わったら、照合した本文のハッシュで checked を残さない。読み直す前に
+            # 消えたときは照合の前と同じ final_missing（読めないときの誤りは verify と同じに上へ伝える）。読み直した
+            # あと登録を書くまでの書き換えは防げない
+            if not os.path.isfile(final):  # noqa: PTH113 -- probe the given string as is, so 'x.md/' is not a file as in 3.0.0
+                _log(current, 'Stop', 'final_missing', started)
+                return
+            with open(final, 'rb') as stream:  # noqa: PTH123 -- open the given string as is, so 'x.md/' fails as in 3.0.0
+                if hashlib.sha256(stream.read()).hexdigest() != v['final_sha256']:
+                    v = dict(v, status='final_changed')
+        if v['status'] == 'executed':
             current['status'], current['status_reason'] = 'checked', None
             current['verified'] = {key: v[key] for key in ('attempt', 'final_sha256', 'text_sha256')}
             current['verified']['at'] = _iso()
@@ -474,12 +548,13 @@ def _stop(check: ModuleType, state: str, entry: dict, data: dict, host: str, ses
         if reason:
             current['status'], current['status_reason'] = 'unverified', reason
             if not current['notified']:
-                response['systemMessage'] = _notice(current, cwd)
+                response['systemMessage'] = _notice(current, cwd, state)
                 current['notified'] = True
             _log(current, 'Stop', 'unverified:' + reason, started, data.get('stop_hook_active', False))
         else:
             current['counters']['stop_blocks'] += 1
-            response.update(decision='block', reason=_reason(current, final, v, cwd, words))
+            replaced = v['status'] == 'final_changed' and _source_replaced(check, current, final)
+            response.update(decision='block', reason=_reason(current, final, v, cwd, words, state, replaced))
             _log(current, 'Stop', 'block:' + v['status'], started, data.get('stop_hook_active', False))
     check.armed_update(state, entry['run_id'], change, budget)
     return response
@@ -678,7 +753,8 @@ def _related(check: ModuleType, state: str, entry: dict, body: bytes | None, pat
     # judged below like any other unreadable body file, and the other bodies are still checked.
     placed = _place(path) if path else None
     if placed is not None:
-        exports = _place(str(Path(state) / 'exports'))
+        # export は実行IDごとのフォルダ（exports/<実行ID>/）に書く。ほかの登録の写しをこの登録の投稿と見ない
+        exports = _place(str(Path(state) / 'exports' / entry['run_id']))
         if placed in {_place(p) for p in paths} - {None} or (exports is not None and placed.startswith(exports + os.sep)):
             return True
     if body is None:
@@ -712,7 +788,8 @@ def _pretool(check: ModuleType, state: str, entry: dict, bodies: list[tuple[byte
                 decision = 'ask' if host == 'claude-code' else 'deny'
                 reason = ("yomiyasu（実行ID {}）: 投稿の本文を取り出せないため、登録した原稿 {} の検査記録と照らせません。"
                           "export の写しを --body-file に渡してください。").format(
-                              current['run_id'], _shown(current['targets']['source']['path'], cwd))
+                              current['run_id'], _shown(current['targets']['source']['path'], cwd)) + _state_note(
+                                  _state_arguments(state, cwd), 'export')
             else:
                 v = check.verify_quick(state, final_bytes=body, run_id=current['run_id'], since=current['created_at'])
                 if v['status'] == 'executed':
@@ -729,11 +806,12 @@ def _pretool(check: ModuleType, state: str, entry: dict, bodies: list[tuple[byte
                             continue
                 status, decision = v['status'], 'deny'
                 final = current['targets']['final'] or check.latest_final_path(state, current['run_id']) or current['targets']['source']['path']
+                places = _state_arguments(state, cwd)
                 reason = ("yomiyasu（実行ID {}）: 投稿しようとしている本文は、登録した原稿 {} の検査記録と照合できていません（{}）。"
-                          "yomiyasu_check.py run と verify を実行し、yomiyasu_check.py export --final {} で書き出した写しを "
+                          "yomiyasu_check.py run と verify を実行し、yomiyasu_check.py export --final {}{} で書き出した写しを "
                           "--body-file に渡してください。照合できないときは、投稿せずに未確認として利用者に伝えてください。").format(
-                              current['run_id'], _shown(current['targets']['source']['path'], cwd), status, _shown(final, cwd))
-                reason += _words_note(words())
+                              current['run_id'], _shown(current['targets']['source']['path'], cwd), status, _shown(final, cwd), places)
+                reason += _words_note(words()) + _state_note(places, 'run と verify')
             response.update(hookSpecificOutput={'hookEventName': 'PreToolUse', 'permissionDecision': decision,
                                                'permissionDecisionReason': reason})
             _log(current, 'PreToolUse', decision + ':' + status, started)
@@ -762,8 +840,12 @@ def _process(check: ModuleType, states: list[str], invocation: str | None, data:
         for path in _paths(invocation, cwd):
             remaining()
             placed = _place(path)
+            # 同じパスの自分の登録があっても、照合を終えた登録の原文が今の原稿と違えば、新しい頼みとして登録し直す
+            # （start_run が同じ状態フォルダの前の登録を superseded にする。ほかの候補のフォルダの登録は終えられないので、
+            # 今までどおり登録し直さない）
             existing = [e for state in states for e in check.armed_entries(state)
-                        if _mine(e, host, session) and placed is not None and _place(e['targets']['source']['path']) == placed]
+                        if _mine(e, host, session) and placed is not None and _place(e['targets']['source']['path']) == placed
+                        and (state != states[0] or _still_registered(check, state, e, path))]
             if existing:
                 continue
             # First candidate follows --state-dir, environment, project priority. A project .yomiyasu/
@@ -773,7 +855,8 @@ def _process(check: ModuleType, states: list[str], invocation: str | None, data:
             registrations.append(("yomiyasu の管理: 原稿 {} を登録しました（実行ID {}。上限: 続けさせる2回、run 3回、30分）。"
                                   "この原稿を yomiyasu_check.py run の --source に渡すと、記録がこの登録につながります。"
                                   "返答を終えるときに、最終稿が検査記録と合うかをフックが確かめます。").format(
-                                      _shown(path, cwd), entry['run_id']) + _words_note(words()))
+                                      _shown(path, cwd), entry['run_id']) + _words_note(words())
+                                  + _state_note(_state_arguments(states[0], cwd), 'run と verify'))
     bodies = _bodies(data, cwd) if event == 'PreToolUse' else []
     for state in states:
         remaining()

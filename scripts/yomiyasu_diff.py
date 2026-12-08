@@ -27,7 +27,7 @@ yomiyasu_diff.py - 元の文と書き直した文を比べ、変わった箇所�
 """
 
 from __future__ import annotations
-__version__ = "3.4.1"
+__version__ = "3.5.0"
 
 import os
 import errno
@@ -4582,9 +4582,16 @@ def _number_risks(sides: _Sides, full: dict, groups: list) -> list:
     # 3.4.0（午前・午後）: 文書全体で比べるときの、午前・午後の時刻を24時制にした値（_MeridiemWide）と、組の文で入れ替えを出した時刻の位置
     wide = _MeridiemWide.build(sides, groups)
     swapped_at = (set(), set())
+    # 3.5.0（issue 85）: 組の文の比べ（表記の違いの打ち消しまで）を先に全部の組で行い、午前・午後の打ち消しで組の文の中で
+    # 相手にした値を覚えてから（_MeridiemWide.pair_used）、組ごとの候補を作る。ほかの組で消えた同じ時刻を、文書全体の比べで
+    # その値で打ち消さないため
+    computed = {}
     for group in groups:
         paired_old = set(i for i, _ in group["pairs"])
         paired_new = set(j for _, j in group["pairs"])
+        # 3.5.0（issue 94）: 組の文より前に組の文があるかは、側ごとの最初の組の文の位置で見る（_leading_unpaired）
+        first_old = min(paired_old) if paired_old else 0
+        first_new = min(paired_new) if paired_new else 0
         for i, j in group["pairs"]:
             old, new = group["old"][i], group["new"][j]
             if old.text == new.text:
@@ -4619,10 +4626,28 @@ def _number_risks(sides: _Sides, full: dict, groups: list) -> list:
             # 3.4.0（午前・午後）: 午後の0〜11時を24時制で書いた形（午後3時 → 15時、15:00）と「半」（午後3時半 → 15時30分、15:30）も、
             # 表記の違いとして打ち消す（打ち消すときだけ24時制にそろえる。_cancel_meridiem）
             # （w: 組の文の前とあとの組にならなかった文に移した値も、24時制にそろえて見る）
-            removed, added = _cancel_meridiem(removed, added, sides, old, new, old_numbers, new_numbers,
-                                              moved_removed, moved_added,
-                                              _leading_unpaired(sides, 0, group["old"], i, paired_old) + extra_old,
-                                              _leading_unpaired(sides, 1, group["new"], j, paired_new) + extra_new)
+            # 3.5.0（issue 94）: 比べる値がないときと、変わった塊のどの文にも午前・午後がないとき（wide が None）は、打ち消すものが
+            # ないので、前とあとの文を集めずに飛ばす（結果は同じ）
+            if (removed or added) and wide is not None:
+                pinned = ([], [])
+                kept = removed, added
+                removed, added = _cancel_meridiem(removed, added, sides, old, new, old_numbers, new_numbers,
+                                                  moved_removed, moved_added,
+                                                  _leading_unpaired(sides, 0, group["old"], i, first_old) + extra_old,
+                                                  _leading_unpaired(sides, 1, group["new"], j, first_new) + extra_new,
+                                                  pinned)
+                wide.pair_used(old, new, (kept[0] - removed, kept[1] - added), (removed, added), pinned)
+            computed[(id(group), i, j)] = (old, new, index, old_numbers, new_numbers, old_count, new_count, raw_removed,
+                                           raw_added, extra_old, extra_new, removed, added)
+    for group in groups:
+        paired_old = set(i for i, _ in group["pairs"])
+        paired_new = set(j for _, j in group["pairs"])
+        for i, j in group["pairs"]:
+            entry = computed.get((id(group), i, j))
+            if entry is None:
+                continue
+            (old, new, index, old_numbers, new_numbers, old_count, new_count, raw_removed, raw_added, extra_old, extra_new,
+             removed, added) = entry
             # 表記の違いとして打ち消した値は、文書全体で比べるときにもう一度出さない
             shown_removed.update(raw_removed - removed)
             shown_added.update(raw_added - added)
@@ -5352,18 +5377,43 @@ def _meridiem_bindings(text: str, sentence: _Sentence, numbers: Sequence[_Number
 
 
 # 3.4.1（午前・午後、issue 76）: 項目の名前（時刻の前の節の主題。小学生は、A店は、1組は、東京会場では）
+# 3.5.0（issue 78）: 空白でつないだ英数字の語（Team A は）、太字や斜体の記号で囲んだ名前（**小学生**は）、名前のあとの「：」
+# （小学生：午後3時）、名前のあとの のみなさん・たち など（保護者のみなさんは）も名前に取る。節の頭からなら、ひらがなで始まる名前
+# （こども会は）も取る（_ITEM_NAME_KANA）
 _ITEM_NAME_CHARS = "0-9A-Za-z\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\u4e00-\u9fa5\u3005\u3006\u30f5\u30f6\u30a1-\u30f4\u30fc"
-_ITEM_NAME = _lazy_compile("((?:お|ご)?[" + _ITEM_NAME_CHARS + "]+(?:の[" + _ITEM_NAME_CHARS + "]+)*(?:さま|さん)?"
-                           "(?:[（(][^）)、，,]{1,12}[）)])?)(?:では|には|は|が|も)[ \t\u3000]*$")
+_ITEM_NAME_WORD = ("[" + _ITEM_NAME_CHARS + "]+(?:[ \t\u3000][0-9A-Za-z\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]+)*")
+_ITEM_NAME_BODY = (_ITEM_NAME_WORD + "(?:の" + _ITEM_NAME_WORD + ")*(?:の?みなさ[まん]|さま|さん|たち|くん|ちゃん)?"
+                   "(?:[（(][^）)、，,]{1,12}[）)])?")
+_ITEM_NAME_TAIL = "(?:\\*{1,3}|_{1,3})?[ \t\u3000]*(?:では|には|は|が|も|[：:])[ \t\u3000]*"
+_ITEM_NAME = _lazy_compile("(?:\\*{1,3}|_{1,3})?((?:お|ご)?" + _ITEM_NAME_BODY + ")" + _ITEM_NAME_TAIL + "$")
+_ITEM_NAME_KANA = _lazy_compile("[ \t\u3000]*(?:\\*{1,3}|_{1,3})?([\u3041-\u3096]+" + _ITEM_NAME_BODY + ")" + _ITEM_NAME_TAIL)
 
 
-def _meridiem_items(text: str, sentence: _Sentence, numbers: Sequence[_Number], origin: Sequence[int | None]) -> list | None:
+_NOT_HOUR_AFTER = "間点期代給速差"         # 「時」のあとがこの字なら時刻の時ではない（3 時間、2 時点）
+
+
+def _item_hour(number: _Number) -> bool:
+    """項目の名前と組にする時の数か（_hour_like。3.5.0（issue 78）: 数と「時」のあいだに空白のある「18 時」も時の数に読む）。"""
+    if _hour_like(number):
+        return True
+    return (not number.unit and number.notation is not None and number.notation[1][:1] == "時"
+            and number.notation[1][1:2] not in _NOT_HOUR_AFTER)
+
+
+def _item_key(number: _Number) -> tuple:
+    """数の値（key）。空白のある「18 時」（_item_hour）は「18時」と同じ値にする。"""
+    if number.unit or _hour_like(number) or not _item_hour(number):
+        return number.key
+    return (number.value, "時")
+
+
+def _meridiem_items(text: str, sentence: _Sentence, numbers: Sequence[_Number], origin: Sequence[int | None], kana: bool = True) -> list | None:
     """24時制にそろえた時の数ごとの (項目の名前, 値) の並び。項目の名前は、節（文頭か読点のあと）の中で、前の時の数のあとから
-    この数（すぐ前の午前・午後は飛ばす）までの終わりにある「名前＋は・が・も・では・には」の名前。名前がなく、同じ節に前の時の数が
+    この数（すぐ前の午前・午後は飛ばす）までの終わりにある「名前＋は・が・も・では・には・：」の名前。名前がなく、同じ節に前の時の数が
     あれば、その名前を引き継ぐ（1部は午後1時から3時 の 3時）。名前の取れない時の数が1つでもあれば None。"""
-    out, item, floor = [], None, sentence.start
+    out, item, floor, head = [], None, sentence.start, True
     for index, number in enumerate(numbers):
-        if origin[index] is None or not _hour_like(number):
+        if origin[index] is None or not _item_hour(number):
             continue
         at = number.start
         word = _meridiem_before(text, at, sentence.start)
@@ -5371,34 +5421,92 @@ def _meridiem_items(text: str, sentence: _Sentence, numbers: Sequence[_Number], 
             at = text.rindex(word, sentence.start, at)
         cut = max(text.rfind(mark, floor, at) for mark in "、，,")
         if cut >= 0:
-            floor, item = cut + 1, None      # 読点のあとは新しい節（前の名前を引き継がない）
-        found = _ITEM_NAME.search(text, floor, at)
-        if found is not None and found.end() == at:
+            floor, item, head = cut + 1, None, True      # 読点のあとは新しい節（前の名前を引き継がない）
+        found = _ITEM_NAME_KANA.fullmatch(text, floor, at) if head and kana else None
+        if found is None:
+            found = _ITEM_NAME.search(text, floor, at)
+            if found is not None and found.end() != at:
+                found = None
+        if found is not None:
             item = found.group(1)
         if item is None:
             return None
-        out.append((item, number.key))
-        floor = number.end
+        out.append((item, _item_key(number)))
+        floor, head = number.end, False
     return out
 
 
 def _meridiem_items_swapped(old_items: list | None, new_items: list | None) -> bool:
-    """両方の文で項目の名前が取れ、名前の多重集合が同じ（2つ以上の名前）で、名前と値の結び付きが違えば真（項目どうしの時刻の入れ替え）。"""
+    """両方の文で項目の名前が取れ、名前の多重集合が同じ（2つ以上の名前）で、名前と値の結び付きが違えば真（項目どうしの時刻の入れ替え）。
+    3.5.0: 時の値の多重集合も同じときだけ（値も変えた推敲は、今までどおり値の比べで見る）。"""
     if not old_items or not new_items:
         return False
     names = Counter(item for item, _ in old_items)
     if len(names) < 2 or names != Counter(item for item, _ in new_items):
         return False
+    if Counter(value for _, value in old_items) != Counter(value for _, value in new_items):
+        return False
     return Counter(old_items) != Counter(new_items)
 
 
-def _cancel_meridiem(removed: Counter, added: Counter, sides: _Sides, old: _Sentence, new: _Sentence, old_numbers: Sequence[_Number], new_numbers: Sequence[_Number], moved_removed: Counter | None, moved_added: Counter | None, extra_old: Sequence | None, extra_new: Sequence | None) -> tuple[Counter, Counter]:
+def _meridiem_items_around(sides: _Sides, side: int, sentence: _Sentence, converted: Sequence[_Number], origin: Sequence[int | None], extra: Sequence | None, kana: bool = True) -> list | None:
+    """3.5.0（issue 78）: 組の文と、前とあとの組にならなかった文（extra。_leading_unpaired と _following_unpaired）の、項目の名前と
+    時の値の並び（_meridiem_items）をつないだもの。名前の取れない時の数が1つでもあれば None。kana は _meridiem_items と同じ。"""
+    items = _meridiem_items(sides.texts[side], sentence, converted, origin, kana)
+    for other, numbers in extra or ():
+        if items is None:
+            return None
+        more = _meridiem_numbers(sides.texts[side], other, numbers, True)
+        if more is None:
+            more = (list(numbers), list(range(len(numbers))))
+        found = _meridiem_items(sides.texts[side], other, more[0], more[1], kana)
+        items = None if found is None else items + found
+    return items
+
+
+# 3.5.0（issue 78）: 時刻が1つだけの文で、時刻が始まりの時刻か終わりの時刻かの手がかりの語。強い語は語だけで役目が決まる。
+# 弱い語（から、まで、集合、出発、解散）は、停止や否定の語（_TIME_STOP）のある文では役目を決めない（午後5時から受付を停止します は
+# 使える時間の終わり）
+_TIME_START_STRONG = _lazy_compile("始|開[場演店館会門]|スタート")
+_TIME_END_STRONG = _lazy_compile("終|締め?切|〆切|期限|閉")
+_TIME_START_WEAK = _lazy_compile("集合|出発|から")
+_TIME_END_WEAK = _lazy_compile("解散|まで")
+_TIME_STOP = _lazy_compile("停止|中止|休止|できな|使えな|ません|なくな|不可")
+
+
+def _time_role(sentence: _Sentence, numbers: Sequence[_Number]) -> tuple[str, bool] | None:
+    """時の数（_item_hour）が1つだけの文の、時刻の役目と、強い語で決まったか。始まりの語（強い語: 始まります、開場、スタート。
+    弱い語: から、集合、出発）だけがあれば ("start", 強いか)、終わりの語（強い語: 締切、終了、閉店、期限。弱い語: まで、解散）だけが
+    あれば ("end", 強いか)。弱い語は、停止や否定の語（_TIME_STOP）のある文では数えない。両方あるか、どちらもないか、時の数が
+    1つでなければ None。"""
+    if sum(1 for number in numbers if _item_hour(number)) != 1:
+        return None
+    text = sentence.text
+    strong_start = _TIME_START_STRONG.search(text) is not None
+    strong_end = _TIME_END_STRONG.search(text) is not None
+    weak = _TIME_STOP.search(text) is None
+    start = strong_start or (weak and _TIME_START_WEAK.search(text) is not None)
+    end = strong_end or (weak and _TIME_END_WEAK.search(text) is not None)
+    if start == end:
+        return None
+    return ("start" if start else "end", strong_start or strong_end)
+
+
+def _roles_differ(old_role: tuple[str, bool] | None, new_role: tuple[str, bool] | None) -> bool:
+    """両方の文の時刻の役目（_time_role）が分かり、始まりと終わりが違い、少なくとも片方が強い語で決まったときに真（会議は午後2時に
+    始まります。→ 会議の資料の締切は14時です。）。弱い語どうし（午後5時から受け付けます → 17時までです）は 3.4.1 と同じく打ち消す。"""
+    return (old_role is not None and new_role is not None and old_role[0] != new_role[0]
+            and (old_role[1] or new_role[1]))
+
+
+def _cancel_meridiem(removed: Counter, added: Counter, sides: _Sides, old: _Sentence, new: _Sentence, old_numbers: Sequence[_Number], new_numbers: Sequence[_Number], moved_removed: Counter | None, moved_added: Counter | None, extra_old: Sequence | None, extra_new: Sequence | None, pinned: tuple | None = None) -> tuple[Counter, Counter]:
     """組の文の数値を、午後の0〜11時を24時制にし、「半」を30分と読んだ値で比べ直し、消えた値と元にない値が減るときだけ、減らした
     値を返す（_MERIDIEM_BEFORE の前の注記）。比べ直しで元の比べになかった値が残るときと、減らないときと、24時制にそろえた値の
     並びだけが違って値と語の結び付きも変わったとき（_meridiem_bindings）は、元の値のまま返す。
     extra_old と extra_new（続く文。_following_unpaired）を渡すと（w）、続く文に移した値も24時制にそろえて見る（文をまとめた・
     分けた推敲の「受付は午後1時に始めます。説明会は午後2時からです。」→「受付は13時に始め、説明会は14時から行います。」）。
-    渡さなければ、移した値は 3.3.0 と同じ値（moved_removed と moved_added）で除く。"""
+    渡さなければ、移した値は 3.3.0 と同じ値（moved_removed と moved_added）で除く。
+    pinned（(元の側の文の並び, 後の側の文の並び)）を渡すと、まとめた・分けた推敲の項目どうしの入れ替えと見た前後の文を足す。"""
     if not removed and not added:
         return removed, added
     texts = [old.text, new.text]
@@ -5410,18 +5518,37 @@ def _cancel_meridiem(removed: Counter, added: Counter, sides: _Sides, old: _Sent
     new_conv = _meridiem_numbers(sides.texts[1], new, new_numbers, True)
     if old_conv is None and new_conv is None and not extra_old and not extra_new:
         return removed, added
+    # 3.5.0（issue 78）: 時刻が1つずつの組の文で、始まりの時刻を終わりの時刻に書き換えたとき（会議は午後2時に始まります。→
+    # 会議の資料の締切は14時です。）は、24時制で同じ値でも別の時刻とみて打ち消さない
+    if _roles_differ(_time_role(old, old_numbers), _time_role(new, new_numbers)):
+        return removed, added
     olds, old_origin = old_conv if old_conv is not None else (list(old_numbers), list(range(len(old_numbers))))
     news, new_origin = new_conv if new_conv is not None else (list(new_numbers), list(range(len(new_numbers))))
     old_count, new_count = Counter(number.key for number in olds), Counter(number.key for number in news)
+    # 3.5.0（issue 78）: 文をまとめた推敲・分けた推敲で、項目の名前が組の文と前後の組にならなかった文に同じくあり、名前と時刻の
+    # 結び付きだけが変わったとき（受付は午後3時です。説明会は午後4時からです。→ 受付は16時に始め、説明会は15時から行います。）も
+    # 打ち消さない
+    # 名前は、ひらがなで始まる名前を節の頭から取る形（kana）と 3.4.1 の取り方の両方で見る（文頭のつなぎの語 ただし・また を推敲で
+    # 外したとき、ひらがなの取り方では名前に つなぎの語が入って両方の側で合わなくなるため）
+    if (extra_old or extra_new) and any(_meridiem_items_swapped(
+            _meridiem_items_around(sides, 0, old, olds, old_origin, extra_old, kana),
+            _meridiem_items_around(sides, 1, new, news, new_origin, extra_new, kana)) for kana in (True, False)):
+        if pinned is not None:
+            pinned[0].extend(sentence for sentence, _ in extra_old or ())
+            pinned[1].extend(sentence for sentence, _ in extra_new or ())
+        return removed, added
     # 3.4.0（午前・午後）: 24時制にそろえた値が同じ組で並びだけが違い、値と語の結び付き（_meridiem_bindings。_number_contexts と同じ手がかりで、
     # 数のすぐ前の「午前」「午後」は飛ばす）も変わったとき（会議は午後3時、懇親会は午後6時 → 会議は18時、懇親会は15時）は打ち消さない
     # （値の入れ替えを隠さない。3.3.0 と同じ候補になる）。結び付きが同じ並べ替え（集合は午前8時、解散は午後8時 → 解散は20時、集合は8時）は打ち消す
-    if old_count == new_count:
+    # 3.5.0（issue 78）: 数と「時」のあいだに空白のある「18 時」も、項目の名前の比べでは「18時」と同じ値に読む（_item_key）
+    same = old_count == new_count or (Counter(_item_key(number) for number in olds) == Counter(_item_key(number) for number in news))
+    if same:
         # 3.4.1（issue 76）: 項目の名前が両方の文に残り、値だけが入れ替わった（小学生は午後3時から、中学生は午後6時から →
         # 小学生は18時から、中学生は15時から）ときは打ち消さない
-        if _meridiem_items_swapped(_meridiem_items(sides.texts[0], old, olds, old_origin),
-                                   _meridiem_items(sides.texts[1], new, news, new_origin)):
+        if any(_meridiem_items_swapped(_meridiem_items(sides.texts[0], old, olds, old_origin, kana),
+                                       _meridiem_items(sides.texts[1], new, news, new_origin, kana)) for kana in (True, False)):
             return removed, added
+    if old_count == new_count:
         old_bound = _meridiem_bindings(sides.texts[0], old, olds, old_origin)
         new_bound = _meridiem_bindings(sides.texts[1], new, news, new_origin)
         # 3.4.0（午前・午後）: 値の並びが同じでも、手がかりの多重集合が同じで結び付きが変わったとき（会議は午後3時、懇親会は午後6時 →
@@ -5517,11 +5644,12 @@ def _around_positions(sentences: Sequence[_Sentence], index: int, paired: Collec
     return positions
 
 
-def _leading_unpaired(sides: _Sides, side: int, sentences: Sequence[_Sentence], index: int, paired: Collection[int]) -> list:
+def _leading_unpaired(sides: _Sides, side: int, sentences: Sequence[_Sentence], index: int, first: int) -> list:
     """組の文 sentences[index] より前の文がどれも組にならなかった文なら、その文と数値の並び（_following_unpaired と同じ形）。
     前に組の文があれば []（その組の文の続く文として見るため、2つの組で同じ値を使わない）。文を分けた推敲で、組の文の前の文に値を
-    移した形（開場は午後5時半、開演は午後6時です。→ 開場は17時30分です。開演は18時です。の 17時30分）を見るため。"""
-    if any(position in paired for position in range(index)):
+    移した形（開場は午後5時半、開演は午後6時です。→ 開場は17時30分です。開演は18時です。の 17時30分）を見るため。
+    first はその側の最初の組の文の位置（3.5.0（issue 94）: 組の文ごとに前の文を全部たどり直さない）。"""
+    if first < index:
         return []
     return [(sentences[position], _sentence_numbers(sides, side, sentences[position])) for position in range(index)]
 
@@ -5546,12 +5674,19 @@ class _MeridiemWide:
     推敲で、組にならなかった文の「午後2時」と相手の文の「14時」を、文書全体の比べで同じ値とみなすため（present）と、組に
     ならなかった文の「午前」と「午後」の入れ替えを出すため（swaps）。変わっていない行の値は見ない（変わっていない段落の「14時」で、
     消した文の「午後2時」を打ち消さないため）。同じ語のない文どうしの値も見ない（受付の「午後2時」の文を消し、懇親会の「14時」の
-    文を足した推敲で、3.3.0 の候補を消さないため）。"""
+    文を足した推敲で、3.3.0 の候補を消さないため）。3.5.0 から、組の文の中で相手にした値（pair_used）と、始まりの時刻と終わりの
+    時刻（_time_role）の違う文どうしの値も見ない。"""
 
     def __init__(self, sides: _Sides, rows: tuple, halves: dict) -> None:
         self.sides = sides
         self.rows = rows            # 側ごとの (文, 元の数値の並び, 24時制にした並び, 元の番号の並び, 塊の番号, 引き継いだ値) の並び
         self.halves = halves        # 塊（id）ごとの、「半」を読むか（塊の文に午前か午後があるか）
+        # 3.5.0（issue 78、85）: 側ごとの、文（id）→ 行の番号と、組の文の中で相手にした値（行の番号 → (書いたままの値, 24時制の値) の
+        # Counter。pair_used）と、まとめた・分けた推敲の項目どうしの入れ替えと見た前後の文の行（pinned）
+        self.row_of = tuple(dict((id(row[0]), number) for number, row in enumerate(rows[side])) for side in (0, 1))
+        self.roles = tuple([_time_role(row[0], row[1]) for row in rows[side]] for side in (0, 1))   # 時刻の役目（_time_role）
+        self.used = ({}, {})
+        self.pinned = (set(), set())
         self.words = tuple([_meridiem_words(row[0].text) for row in rows[side]] for side in (0, 1))
         self.where = ({}, {})       # 側ごとの、24時制にそろえた単位つきの値 → その値のある文の番号の並び
         for side in (0, 1):
@@ -5641,11 +5776,87 @@ class _MeridiemWide:
         other = 1 - side
         bad = self.__dict__.get("bad", (set(), set()))[other]
         if candidate[1]:
-            return any(row not in bad and self._related(side, number, row) for row in self.where[other].get(candidate, ()))
+            return any(row not in bad and self._related(side, number, row) and self._left(other, row, candidate)
+                       and not _roles_differ(self.roles[side][number], self.roles[other][row])
+                       for row in self.where[other].get(candidate, ()))
         _, numbers, values, _, _, _ = self.rows[side][number]
         index = _notation_index(values if converted else numbers)
         return any(row not in bad and self._related(side, number, row) and _present(candidate, index, self._row_set(other, row))
                    for row in range(len(self.rows[other])))
+
+    def _instances(self, side: int, row: int) -> list[tuple[tuple, tuple]]:
+        """side の側の row 番目の文の、単位つきの値ごとの (書いたままの値, 24時制にそろえた値) の並び（読んだ「半」の30分は除く）。"""
+        _, numbers, converted, origin, _, _ = self.rows[side][row]
+        return [(numbers[source].key, value.key) for value, source in zip(converted, origin) if source is not None and value.unit]
+
+    def _left(self, side: int, row: int, value: tuple) -> bool:
+        """3.5.0: side の側の row 番目の文に、組の文の中で相手にしていない24時制の値 value が残っているか（pair_used）。"""
+        used = self.used[side].get(row)
+        if not used:
+            return True
+        return sum(1 for converted in self.rows[side][row][2] if converted.key == value) > sum(
+            count for (_, converted), count in used.items() if converted == value)
+
+    def pair_used(self, old: _Sentence, new: _Sentence, cancelled: tuple, remains: tuple, pinned: tuple) -> None:
+        """3.5.0（issue 78、85）: 組の文（old と new）の中で相手にした値を覚える。present と _found は、覚えた値を文書全体の比べの
+        手がかりにしない（1つの値で2つの値を打ち消さない）。
+        1. 書いたままの値が同じで24時制にそろえた値が違う数（閉店は午後8時です。→ 閉店は20時、開店は8時です。の 午後8時 と 8時）。
+           元の 午後8時 は後の 8時 の相手なので、後の 20時 の手がかりにしない。
+        2. 午前・午後の打ち消し（_cancel_meridiem）で、組の文どうしで打ち消した値（cancelled。元と後の書いたままの値の Counter）。
+           製品説明会は午後2時に始まります。→ 製品説明会は14時に始まります。の 14時 は、ほかの組の文で消えた 午後2時 の手がかりに
+           しない。打ち消したあとも組の文に同じ24時制の値が残るとき（remains。受付は午後2時、開始も午後2時です。→ 受付と開始は14時です。
+           のように同じ書き方の値をまとめた推敲）は覚えない（今までどおり打ち消す）。
+        pinned（(元の側の文の並び, 後の側の文の並び)。_cancel_meridiem）の文の値は、文書全体の比べで打ち消さない。"""
+        for side in (0, 1):
+            for sentence in pinned[side]:
+                row = self.row_of[side].get(id(sentence))
+                if row is not None:
+                    self.pinned[side].add(row)
+        old_row, new_row = self.row_of[0].get(id(old)), self.row_of[1].get(id(new))
+        if old_row is None or new_row is None:
+            return
+        olds, news = self._instances(0, old_row), self._instances(1, new_row)
+        if all(raw == converted for raw, converted in olds + news):
+            return
+        used_old, used_new = Counter(), Counter()
+        for raw in set(key for key, _ in olds) & set(key for key, _ in news):
+            old_values = Counter(converted for key, converted in olds if key == raw)
+            new_values = Counter(converted for key, converted in news if key == raw)
+            same = old_values & new_values
+            left = min(sum(old_values.values()), sum(new_values.values())) - sum(same.values())
+            if left > 0:
+                for converted in sorted((old_values - same).elements())[:left]:
+                    used_old[(raw, converted)] += 1
+                for converted in sorted((new_values - same).elements())[:left]:
+                    used_new[(raw, converted)] += 1
+        cancelled_old, cancelled_new = cancelled
+        if cancelled_old and cancelled_new:
+            rest_old, rest_new = Counter(olds) - used_old, Counter(news) - used_new
+
+            def pick(rest: Counter, cancelled: Counter, prefer: Counter) -> Counter:
+                picked = Counter()
+                for raw, count in cancelled.items():
+                    options = sorted((key for key in rest.elements() if key[0] == raw), key=lambda key: (prefer[key[1]] <= 0, key[1]))
+                    for key in options[:count]:
+                        picked[key] += 1
+                return picked
+
+            picked_new = pick(rest_new, cancelled_new, Counter(converted for raw, converted in rest_old.elements() if raw in cancelled_old))
+            picked_old = pick(rest_old, cancelled_old, Counter(converted for _, converted in picked_new.elements()))
+            both = Counter(converted for _, converted in picked_old.elements()) & Counter(converted for _, converted in picked_new.elements())
+            remaining = (set(converted for raw, converted in olds if raw in remains[0])
+                         | set(converted for raw, converted in news if raw in remains[1]))
+            if remaining & set(both):
+                both = Counter()
+            for picked, used in ((picked_old, used_old), (picked_new, used_new)):
+                left = Counter(both)
+                for key in sorted(picked.elements()):
+                    if left[key[1]] > 0:
+                        left[key[1]] -= 1
+                        used[key] += 1
+        for side, row, used in ((0, old_row, used_old), (1, new_row, used_new)):
+            if used:
+                self.used[side][row] = self.used[side].get(row, Counter()) + used
 
     def present(self, side: int, keys: Collection[tuple]) -> set:
         """keys（side の側の値）のうち、side の側の変わった塊の文にあるその値（そのままか、24時制にそろえた値）が、関係のある
@@ -5681,12 +5892,23 @@ class _MeridiemWide:
                     for value, source in zip(converted, origin):
                         if value.unit:      # 読んだ「半」の30分（source が None）は、書いてあるとおりの値なしで数える
                             written[s][(numbers[source].key if source is not None else None, value.key)] += 1
+                    # 3.5.0（issue 78、85）: 組の文の中で相手にした値（pair_used）は数えない
+                    written[s].subtract(self.used[s].get(number, ()))
+                for key in [key for key, count in written[s].items() if count <= 0]:
+                    del written[s][key]
             for s in (0, 1):
                 for (raw, value), count in (written[s] - written[1 - s]).items():
                     spare[s][value] += count
         found = set()
         for key in set(keys):
+            # 3.5.0（issue 78、85）: 組の文の中で相手にした値（pair_used）と、項目どうしの入れ替えと見た文（pinned）の値は、打ち消さない
+            used = Counter()
             for number, value in index[side].get(key, ()):
+                if number in self.pinned[side]:
+                    continue
+                if used[(number, value.key)] < self.used[side].get(number, Counter())[(key, value.key)]:
+                    used[(number, value.key)] += 1
+                    continue
                 if any(self._found(side, number, candidate, is_converted) for candidate, is_converted
                        in (((value.key, True), (key, False)) if value.key != key else ((key, False),))
                        if not candidate[1] or spare[1 - side][candidate] > 0
@@ -5703,7 +5925,8 @@ class _MeridiemWide:
         if same is None:
             same = self.same_texts = tuple({row[0].text.strip() for row in self.rows[s]} for s in (0, 1))
         return any(row not in self.bad[other] and bool(self.words[side][number] & self.words[other][row])
-                   and self.rows[other][row][0].text.strip() not in same[side]
+                   and self.rows[other][row][0].text.strip() not in same[side] and self._left(other, row, candidate)
+                   and not _roles_differ(self.roles[side][number], self.roles[other][row])
                    for row in self.where[other].get(candidate, ()))
 
     def swaps(self, full: dict, swapped_at: tuple) -> list:
@@ -10011,6 +10234,8 @@ _CERTAINTY_LEVELS = {1: "可能性", 2: "見込み・推量", 3: "予定", 4: "�
 # 会話の行（行頭に8字以内の話し手の名前があってもよい）。「」と『』、閉じのあとの句点も見る（反証で見つけた例）
 _DIALOGUE = _lazy_compile(r"^[^「」『』、。\s]{0,8}[「『].*[」』][。．]?$")
 _QUOTE_CLOSE = {"「": "」", "『": "』"}
+# 3.5.0: かっこの記号そのものを語るかぎかっこ（「「」で始まる、「」」の後ろ、『「』）。中は1字のかっこ（_line_quotes）
+_QUOTE_MENTION = _lazy_compile(r"「[「」『』（）()〔〕【】［］\[\]]」|『[「」『』（）()〔〕【】［］\[\]]』")
 # 書き方だけの違いとして外す字。長音の「ー」は語の一部なので外さない（「ビール」と「ビル」。反証で見つけた例）
 _QUOTE_DROP = _lazy_compile(r"[\s、。，．,.!！…‥・〜~－-]|\.\.\.")
 
@@ -10798,6 +11023,16 @@ _ADD_SAME_WORDS = tuple((_lazy_compile(pattern), repl) for pattern, repl in (
     (r"チェック", "確認"),
     (r"ユーザー?|顧客|カスタマー|お客(?:様|さま|さん)?", "利用者"),
 ))
+# 3.5.0: 句のすぐ前の語（保証の相手そのもの）では、客を指す語（顧客、カスタマー、お客様）と使う人を指す語（ユーザー、利用者）を
+# 別の語にそろえる（issue #78。お客様 → ユーザー、顧客 → ユーザー は相手が替わることがあるので、3.4.0 と同じく候補に出す）。
+# 修飾と主題の語、読点の後ろの中身の語は、3.4.1 と同じく1つにそろえる（3.4.0 はこの語を比べていなかった）。
+# 3.5.0: 句のすぐ前の語の全体が客か使う人を指す語のとき（敬称と各位を付けた形も）だけ、_ADD_SAME_WORDS_HEAD で分ける。複合語の中の語
+# （カスタマーサポート → ユーザーサポート）は、3.4.1 と同じく1つにそろえる
+_ADD_HEAD_WHOLE = _lazy_compile(r"(?:ユーザー?|利用者|顧客|カスタマー|お?客)(?:様|さま|さん|殿|各位)?")
+_ADD_SAME_WORDS_HEAD = _ADD_SAME_WORDS[:-1] + tuple((_lazy_compile(pattern), repl) for pattern, repl in (
+    (r"ユーザー?", "利用者"),
+    (r"顧客|カスタマー|お客(?:様|さま|さん)?", "顧客"),
+))
 _ADD_SAME_NOW = frozenset(("今", "いま", "現在", "現行", "現状"))
 # 3.4.1: 今使っている人を指す修飾（既存のお客様、ご利用中のお客様、ご契約のお客様）。ご・お を外したあとの語を1つにそろえる
 _ADD_SAME_CURRENT = frozenset(("既存", "利用", "利用中", "契約", "契約中", "加入", "加入中"))
@@ -10805,23 +11040,35 @@ _ADD_SAME_CURRENT = frozenset(("既存", "利用", "利用中", "契約", "契�
 _ADD_SAME_PERSON = frozenset(("方", "方々", "かた", "みなさま", "みなさん", "各位", "皆", "みんな"))
 
 
-def _addition_same_words(text: str) -> str:
-    """3.4.1: 同じ意味の書き換え（_ADD_SAME_WORDS）をそろえた文。"""
-    for rx, repl in _ADD_SAME_WORDS:
+def _addition_same_words(text: str, table: Sequence = _ADD_SAME_WORDS) -> str:
+    """3.4.1: 同じ意味の書き換え（_ADD_SAME_WORDS）をそろえた文。3.5.0 から、句のすぐ前の語は table に _ADD_SAME_WORDS_HEAD を渡す。"""
+    for rx, repl in table:
         text = rx.sub(repl, text)
     return text
 
 
-def _addition_target_norm(word: str) -> str:
+def _addition_head_upgraded(wording: tuple) -> tuple | None:
+    """3.5.0: 句のすぐ前の語が客を指す語（顧客）の言い方なら、その語を使う人を指す語（利用者）に替えた言い方を返す。ほかは None。
+    推敲後の句の言い方にだけ使う。使う人を指す語をお客様に上げる推敲（ユーザーは → お客様は）を、3.4.1 と同じく原文と同じ
+    言い方にするため。逆の向き（お客様は → ユーザーは、顧客は → ユーザーは）は相手が替わることがあるので、そろえない（issue #78）。"""
+    head = wording[0] if wording else ""
+    if not head.startswith("顧客"):
+        return None
+    return ("利用者" + head[2:],) + tuple(wording[1:])
+
+
+def _addition_target_norm(word: str, head: bool = False) -> str:
     """3.4.1: 保証の相手の語をそろえる。皆様の書き分け（_addition_head_norm）と同じ意味の書き換え（_addition_same_words）のあと、
     語の頭のご・お（漢字かカタカナの前）と語の終わりの様・さま・さん・殿を外し（みなさま、みなさん は残す）、今・現行・現状を現在に、
     既存・利用中・契約中 などを既存に、方・みなさま・各位 などを人にする。句の前の語の取り方は「お」を含まないので、お客様 は「客」に
-    なる。これも利用者にする。"""
-    word = _addition_same_words(_addition_head_norm(word))
+    なる。これも利用者にする。3.5.0 から、句のすぐ前の語（head）の全体が客か使う人を指す語（_ADD_HEAD_WHOLE）のときは、客を指す語を
+    顧客に、使う人を指す語を利用者にそろえる（複合語の中の語は 3.4.1 と同じく利用者）。"""
+    whole = head and _ADD_HEAD_WHOLE.fullmatch(word) is not None
+    word = _addition_same_words(_addition_head_norm(word), _ADD_SAME_WORDS_HEAD if whole else _ADD_SAME_WORDS)
     if word not in ("みなさま", "みなさん"):
         word = re.sub(r"(?:様|さま|さん|殿)$", "", re.sub(r"^[ごお](?=[一-龥々ァ-ヴ])", "", word)) or word
     if word == "客":
-        return "利用者"
+        return "顧客" if whole else "利用者"
     if word in _ADD_SAME_PERSON:
         return "人"
     if word in _ADD_SAME_CURRENT:
@@ -10917,7 +11164,7 @@ def _addition_promise_wordings_full(text: str, pos: int, key: str, name: str) ->
     lead = context[:min(reach, len(context))]
     context = _addition_same_words(_addition_head_norm(context[max(lead.rfind('。'), lead.rfind('\n'), lead.rfind('、')) + 1:]))
     # 語が取れないとき（一覧にない言い方のあと。旧プランを選べば）は、語を空にする（範囲や条件を決める語の種類は残す）。
-    return ((_addition_target_norm(word.group(0)) if word else '') + mark, wording), old, bool(word), (quals, context), always
+    return ((_addition_target_norm(word.group(0), True) if word else '') + mark, wording), old, bool(word), (quals, context), always
 
 
 def _addition_kana_forms_321(text: str) -> str:
@@ -11092,6 +11339,45 @@ def _addition_cause_span(text: str, fam: str, start: int, end: int) -> str:
     return left[cut + 1:]
 
 
+def _addition_match_targets(afters: Mapping, origs: Mapping, agree: Callable[[tuple, tuple], bool]) -> set:
+    """3.5.0: 同じ言い方の保証と再発防止の誓いの句の相手と条件（推敲後 afters、原文 origs。どちらも相手と条件ごとの句の数）を、
+    原文の句を1回ずつ使って対応付け、推敲後の句が全部対応した相手と条件の集まりを返す（issue #87）。相手と条件が同じ句を先に
+    対応付け、残りの句は agree で食い違わない句と1対1で対応付ける（増える道を探す二部の対応付け。推敲後の句は文書の順に見る）。
+    残りの句が多いとき（推敲後の相手と条件が64種より多いか、残りの句が256より多いとき）は、3.4.1 と同じく句ごとに、食い違わない
+    原文の句の数だけで決める。"""
+    rest_after = {t: n - min(n, origs.get(t, 0)) for t, n in afters.items()}
+    rest_orig = {t: n - min(n, afters.get(t, 0)) for t, n in origs.items()}
+    left = [t for t, n in rest_after.items() if n]
+    right = [t for t, n in rest_orig.items() if n]
+    if len(afters) > 64 or sum(rest_after.values()) > 256:
+        return {t for t, n in afters.items() if sum(m for o, m in origs.items() if agree(t, o)) >= max(n, 1)}
+    edges = [[k for k, o in enumerate(right) if agree(t, o)] for t in left]
+    holder = [[] for _ in right]  # 原文の相手と条件ごとに、対応付けた推敲後の相手と条件の番号（句ごとに1つ）
+
+    def reach(a: int, seen: set) -> bool:
+        for k in edges[a]:
+            if k in seen:
+                continue
+            seen.add(k)
+            if len(holder[k]) < rest_orig[right[k]]:
+                holder[k].append(a)
+                return True
+            for slot, b in enumerate(holder[k]):
+                if b != a and reach(b, seen):
+                    holder[k][slot] = a
+                    return True
+        return False
+
+    short = set()
+    for a, t in enumerate(left):
+        if not all(reach(a, set()) for _ in range(rest_after[t])):
+            # 全部は対応しない相手と条件の句は、対応付けた原文の句を、あとの句のために空ける
+            short.add(t)
+            for slots in holder:
+                slots[:] = [b for b in slots if b != a]
+    return {t for t in afters if t not in short}
+
+
 class _AdditionDocument:
     """文書全体の根拠と語の検索結果。検出中に同じ本文を何度も走査しない。"""
 
@@ -11138,24 +11424,46 @@ class _AdditionDocument:
             return []
         return [w for w in _ADD_SCOPE_WORD.findall(_addition_scope_norm(self.kana_map(tail)[0])) if w not in _ADD_SCOPE_STOP]
 
-    def scope_dropped(self, sub: str) -> int:
-        """原文の同じ種類の句の、読点の後ろの中身の語のうち、推敲後の本文にない語の数（替えて消えた語。3.4.1）。"""
-        memo = self.__dict__.setdefault("_scope_dropped", {})
-        if sub not in memo:
-            grams = self.scope_grams(1)
-            memo[sub] = sum(1 for body in self.bodies[0] for s0, _, k0, p0, _ in self.find('promise', body.text) if s0 == sub
-                            for w in self.scope_words(s0, body.text, p0, k0) if not self.scope_known(w, grams))
-        return memo[sub]
+    def clause_wordings(self, name: str, text: str, pos: int, key: str) -> tuple:
+        """文 text の句（pos、key）の (3.2.2 の取り方の言い方, 3.2.1 の取り方の言い方)。wording_kept と同じく、漢字の形をそろえた文の上で取る。"""
+        kana, mapping = self.kana_map(text)
+        start, end = mapping[pos], mapping[pos + len(key)]
+        return tuple(_addition_promise_wordings_full(kana, start, kana[start:end], name)[:2])
 
-    def scope_added(self, sub: str, text: str, pos: int, key: str) -> list[str]:
+    def scope_dropped(self, sub: str, name: str = '', wordings: tuple = ()) -> int:
+        """原文の同じ種類の句の、読点の後ろの中身の語のうち、推敲後の本文にない語の数（替えて消えた語。3.4.1）。
+        3.5.0 から、name と wordings（推敲後の句の2つの取り方の言い方）を渡すと、名前が同じで、どちらかの取り方の言い方が同じ原文の句
+        （推敲後の句と対応する句）の語だけを数える（issue #86。別の保証の句を消すと、その中身の語が足した語を打ち消していた）。"""
+        memo = self.__dict__.setdefault("_scope_dropped", {})
+        if (sub, name, wordings) not in memo:
+            grams = self.scope_grams(1)
+            memo[(sub, name, wordings)] = sum(
+                1 for body in self.bodies[0] for s0, n0, k0, p0, _ in self.find('promise', body.text) if s0 == sub
+                and (not wordings or n0 == name and self._wording_matches(self.clause_wordings(n0, body.text, p0, k0), wordings))
+                for w in self.scope_words(s0, body.text, p0, k0) if not self.scope_known(w, grams))
+        return memo[(sub, name, wordings)]
+
+    @staticmethod
+    def _wording_matches(orig: tuple, wordings: tuple) -> bool:
+        """3.5.0: 原文の句の言い方 orig（clause_wordings）が、推敲後の句の言い方 wordings と同じか。推敲後の句の前の語が客を指す語
+        （顧客）なら、使う人を指す語に替えた言い方（_addition_head_upgraded）とも比べる（ユーザーは → お客様は の敬語を上げた推敲で、
+        原文の句の中身の語を数えるため。wording_kept の向きの例外と同じ）。"""
+        if any(a == b for a, b in zip(orig, wordings)):
+            return True
+        upgraded = _addition_head_upgraded(wordings[0]) if wordings else None
+        return upgraded is not None and bool(orig) and orig[0] == upgraded
+
+    def scope_added(self, sub: str, text: str, pos: int, key: str, name: str = '') -> list[str]:
         """推敲後の文 text の句の、読点の後ろの中身の語のうち、原文の本文にない語（3.4.1）。語を足したとき、つまり原文にない語の数が、
         原文の同じ種類の句の中身から推敲後の本文に残らなかった語の数より多いときだけ返す。語を替えただけの推敲（アラートの閾値 →
-        警告のしきい値、マニュアルを改訂します → 手順書を改めます）には返さない。"""
+        警告のしきい値、マニュアルを改訂します → 手順書を改めます）には返さない。3.5.0 から、name（句の名前）を渡すと、消えた語は
+        推敲後の句と言い方が同じ原文の句の中身だけで数える（scope_dropped）。"""
         grams = self.scope_grams(0)
         novel = [w for w in self.scope_words(sub, text, pos, key) if not self.scope_known(w, grams)]
         if not novel:
             return novel
-        return novel if len(novel) > self.scope_dropped(sub) else []
+        wordings = self.clause_wordings(name, text, pos, key) if name else ()
+        return novel if len(novel) > self.scope_dropped(sub, name, wordings) else []
 
     def old_bigrams(self) -> set[str]:
         """原文の本文（old_text）の2字の組の集まり（_addition_novelty で、語ごとに原文全体を探さないため。初めて要るときに作る）。"""
@@ -11179,12 +11487,17 @@ class _AdditionDocument:
         言い方の数、3.2.2 の取り方で句の前の語が取れなかった句の 3.2.1 の取り方の言い方の数、の3つ。初めて要るときに作る。"""
         if self._wordings is None:
             self._wordings = []
+            self._targets_up = {}
             for number, bodies in enumerate(self.bodies):
                 new, old, loose, targets = Counter(), Counter(), Counter(), {}
                 for body in bodies:
                     for sub, name, wording, wording_321, has_word, quals, always in self.wording_units(number, body.text):
                         for k in ((0, sub, name, wording), (1, sub, name, wording_321)):
                             table = targets.setdefault(k, {})
+                            table[(quals, always)] = table.get((quals, always), 0) + 1
+                        upgraded = _addition_head_upgraded(wording) if has_word else None
+                        if upgraded is not None:
+                            table = self._targets_up.setdefault((number, 0, sub, name, upgraded), {})
                             table[(quals, always)] = table.get((quals, always), 0) + 1
                         new[(sub, name, wording)] += 1
                         old[(sub, name, wording_321)] += 1
@@ -11234,9 +11547,16 @@ class _AdditionDocument:
         kept_321 = bool(old0[unit_321]) and old1[unit_321] <= old0[unit_321]
         if has_word and bool(new0[unit]) and new1[unit] <= new0[unit] and self.target_kept((0,) + unit, quals, always):
             return True
+        # 3.5.0: 句のすぐ前の語が客を指す語の推敲後の句は、原文の使う人を指す語の句とも数え合わせる（_addition_head_upgraded。
+        # ユーザーは → お客様は は 3.4.1 と同じく原文と同じ言い方。お客様は → ユーザーは は相手が替わることがあるので候補に出す）
+        upgraded = _addition_head_upgraded(wording) if has_word else None
+        if upgraded is not None:
+            alt = (sub, name, upgraded)
+            if new0[alt] and new1[unit] + new1[alt] <= new0[unit] + new0[alt] and self.target_kept((0,) + alt, quals, always, True):
+                return True
         return kept_321 and (not has_word or bool(loose0[unit_321])) and self.target_kept((1,) + unit_321, quals, always)
 
-    def target_kept(self, unit_321: tuple, quals: tuple, always: bool) -> bool:
+    def target_kept(self, unit_321: tuple, quals: tuple, always: bool, upgraded: bool = False) -> bool:
         """3.4.1: 同じ言い方の原文の句のうち、保証の相手が推敲後の句と食い違わない句が、推敲後の同じ句の数以上あるか。
         quals は (相手の修飾と主題の語, 手がかりの文)、always は句のすぐ前に いつでも などがあるか。相手の語は、片方の句にないか、
         片方の語がもう片方の語のどれかを含むか、相手の句の手がかりの文にあれば食い違わない。推敲後の句にだけ いつでも などがあると
@@ -11269,17 +11589,29 @@ class _AdditionDocument:
         self.wording_tables(0)
         mine = (quals, always)
         origs, afters = self._targets[0].get(unit_321, {}), self._targets[1].get(unit_321, {})
+        if upgraded:
+            afters, origs = dict(afters), dict(origs)
+            for t, n in self._targets_up.get((1,) + unit_321, {}).items():
+                afters[t] = afters.get(t, 0) + n
+            for t, n in self._targets_up.get((0,) + unit_321, {}).items():
+                origs[t] = origs.get(t, 0) + n
         need = max(afters.get(mine, 0), 1)
         # 同じ相手と条件の句が原文に同じ数以上あれば、ほかの句と比べない（変えていない句はここで済む）
         if origs.get(mine, 0) >= need:
             return True
-        memo = (unit_321, mine)
+        memo = (unit_321, mine, upgraded)
         if memo not in self._target_memo:
             # 相手の違う句が多い文書（64種より多い）は、比べずに 3.4.0 と同じく残した句にする（文書の長さの2乗の時間にしない）
             if len(origs) > 64:
                 self._target_memo[memo] = True
-            else:
+            elif mine not in afters:
                 self._target_memo[memo] = sum(n for t, n in origs.items() if agree(mine, t)) >= need
+            else:
+                # 3.5.0: 原文の句は、推敲後の句の1つにだけ対応付ける（issue #87）。相手と条件が同じ句を先に対応付け、残りを食い違わない
+                # 句と1対1で対応付ける。対応する原文の句が足りない相手の推敲後の句は、残した句にしない。
+                kept = _addition_match_targets(afters, origs, agree)
+                for target in afters:
+                    self._target_memo[(unit_321, target, upgraded)] = target in kept
         return self._target_memo[memo]
 
     def find(self, name: str, text: str) -> list:
@@ -11450,7 +11782,8 @@ def _addition_promise_risk(doc: _AdditionDocument, group: _AdditionGroup, i: int
                     re.escape(head) + '(?![' + _ADD_K + 'ァ-ヴー])', old_text)):
                 continue
         # 同じ言い方の句でも、「再発しないよう、」の後ろの誓いの中身や、言い切った保証の「、」の後ろに原文にない語を足したら残さない（3.4.1）。
-        if in_original and doc.scope_added(sub, body.text, pos, key):
+        # 消えた語は、同じ言い方の原文の句の中身だけで数える（3.5.0。issue #86）。
+        if in_original and doc.scope_added(sub, body.text, pos, key, name):
             in_original = False
         # 一つの原文の述語は、同じ行為を言える約束の句を一つだけ打ち消す（読みます → 破棄します は打ち消さない）。
         can_cancel = sub == 'promise' or (sub == 'guarantee' and name in ('ことはない', '変えない') and i is not None)
@@ -11576,9 +11909,24 @@ def _quote_normalize(text: str) -> str:
 def _line_quotes(text: str) -> tuple:
     """1行のかぎかっこ（「」『』）を、かっこの対応を追って取る。入れ子は外側（中身に内側のかっこを含む）と内側の両方。
     文の句点をまたぐ会話（「うん。うん。そう。」）も1つとして取る（反証で見つけた例）。閉じないかっこは見ない。
-    (開きの位置, かっこ, 中身) と、いちばん外側のかっこの範囲の並びを返す。"""
+    (開きの位置, かっこ, 中身) と、いちばん外側のかっこの範囲の並びを返す。
+    3.5.0: かっこの記号そのものを語るかぎかっこ（「「」で始まる、「」」の後ろ）は、かぎかっことして取らない（_QUOTE_MENTION）。
+    語る形と読むと対応の取れないかっこが増える行（「「」と書いて」と言った）は、今までどおり入れ子のかぎかっこと読む。"""
+    found, tops, unmatched = _pair_quotes(text, text)
+    if ("「" in text or "『" in text) and _QUOTE_MENTION.search(text):
+        scan = _QUOTE_MENTION.sub(lambda match: "\x02" * len(match.group(0)), text)
+        mention = _pair_quotes(scan, text)
+        if mention[2] <= unmatched:
+            found, tops = mention[0], mention[1]
+    return found, tops
+
+
+def _pair_quotes(scan: str, text: str) -> tuple[list, list, int]:
+    """scan のかぎかっこの対応を追い、(開きの位置, かっこ, 中身) の並び（中身は text から取る）、いちばん外側のかっこの範囲の
+    並び、対応の取れなかったかっこの数を返す（_line_quotes）。"""
     stack, found, tops = [], [], []
-    for position, char in enumerate(text):
+    unmatched = 0
+    for position, char in enumerate(scan):
         if char in _QUOTE_CLOSE:
             stack.append((position, char))
         elif char in "」』":
@@ -11586,14 +11934,16 @@ def _line_quotes(text: str) -> tuple:
             while depth >= 0 and _QUOTE_CLOSE[stack[depth][1]] != char:
                 depth -= 1
             if depth < 0:
+                unmatched += 1
                 continue
             start, opener = stack[depth]
+            unmatched += len(stack) - depth - 1
             del stack[depth:]
             found.append((start, opener + char, text[start + 1:position]))
             if not stack:
                 tops.append((start, position + 1))
     found.sort()
-    return found, tops
+    return found, tops, unmatched + len(stack)
 
 
 def _blank_masked(masker: _Masker, text: str, start: int) -> str:
@@ -12255,11 +12605,16 @@ def _plain_decreases(sides: _Sides, pair: tuple) -> bool:
 # - 並びのすぐ前が数字（090-12**-5678）なら、番号の中の伏せ字
 # - 同じ行のあとに同じ数の「*」の並びがあり、そのすぐあとが数字でも「-」と数字でもなければ、強調の中の負の数として符号を
 #   今までどおり読む（**-3%**、**-15%（前年比）**、*-2℃前後*、***-0.5***）
+# - 漢字か仮名のすぐあとの「*」1字（前年比*-3%）は伏せ字にしない（3.5.0。1字の「×」と同じく、注の印か掛け算の記号のことが
+#   多い）。記号や英字のあとの1字（〒*-0001、ID*-0012）は今までどおり次の決め方による
 # - どちらでもなければ伏せ字（〒***-0001、新住所は〒***-0022 は、2つ目の並びのすぐあとが「-」と数字なので閉じと取らない）
 _MASK_CHARS = frozenset("*＊●〇○×■□")
 _MASK_HYPHENS = frozenset("-\u2010\u2011\u2212\uff0d")
 _MASK_STAR_RUN = _lazy_compile(r"(?<!\*)\*+(?!\*)")
 _MASK_NUMBER_NEXT = _lazy_compile(r"[-\u2212]?[0-9]")
+_MASK_WORD_BEFORE = _lazy_compile(r"[一-鿿々〆ぁ-ゖァ-ヴー]")
+# 3.5.0: 値のすぐあとに続けば量と分かる印と単位（前年比*-3%、前日比*-2℃、*-5ポイント。3桁ごとの区切りのあと: 合計*-1,200円）
+_MASK_SIGN_UNIT = _lazy_compile(r"(?:[,，][0-9]{3})*(?:[%％℃°]|度|ポイント|pt|円|万|億|件|人|倍|割|個|本|台|回|点)")
 
 
 def _masked_minus(text: str, start: int, end: int, line_start: int, runs: dict) -> bool:
@@ -12280,6 +12635,11 @@ def _masked_minus(text: str, start: int, end: int, line_start: int, runs: dict) 
         return False
     if run > line_start and text[run - 1].isdigit():
         return True
+    if (len(chars) == 1 and run > line_start and _MASK_WORD_BEFORE.match(text, run - 1)
+            and ("." in text[start:end] or _MASK_SIGN_UNIT.match(text, end))):
+        # 3.5.0: 漢字・仮名のすぐあとの「*」1字で、値に小数点があるか、すぐあとに % や単位が続く（前年比*-3%）ときは、1字の「×」と
+        # 同じく伏せ字にしない（注の印か掛け算の記号のことが多い）。社員番号*-0012 のような値は、今までどおり伏せた番号と読む
+        return False
     return _closing_star_runs(text, line_start, runs).get(len(chars), -1) < end
 
 
@@ -12441,7 +12801,7 @@ def _topic_name_kept(sides: _Sides, side: int, token: tuple, places: tuple | Non
     missing = [w for w in _TOPIC_PREFIX_WORD.findall(prefix) + _TOPIC_KANA_WORD.findall(prefix) if w not in clause]
     if missing and any(w not in value for w in their_words):
         return False
-    if other.endswith(person, 0, position):
+    if _name_ends(other, person, position):
         return True
     # 句の前の語（初日に、総務の）を外した名前で比べる。外した語のうち2字以上の漢字・片仮名・英数字の語が、反対の側の
     # 対応する文に全部あるときだけ（総務の田中 → 経理の田中 は名前の前の語が変わったので、今までどおり候補にする）
@@ -12451,7 +12811,26 @@ def _topic_name_kept(sides: _Sides, side: int, token: tuple, places: tuple | Non
     words = [w for w in _TOPIC_PREFIX_WORD.findall(person[:name.start()]) if len(w) >= 2]
     # 前の語は、反対の側の同じ順番の名前の前（1つ前の「さん」「様」のあとから）だけで探す（初日に田中さん、二日目に鈴木さん →
     # 二日目に田中さん、初日に鈴木さん は、日と人の組が変わったので候補にする）
-    return other.endswith(name.group(0), 0, position) and all(w in other[slot:position] for w in words)
+    return _name_ends(other, name.group(0), position) and all(w in other[slot:position] for w in words)
+
+
+def _is_name_kanji(char: str) -> bool:
+    return "一" <= char <= "鿿" or char in "々〆〇"
+
+
+def _name_ends(other: str, name: str, position: int) -> bool:
+    """other の position の前が name で終われば真（_topic_name_kept）。3.5.0: 漢字だけの name のすぐ前に漢字が続き、合わせて3字
+    以下の並びになる（受付は林さん → 受付は小林さん、森 → 大森）なら、名前の頭に字を足した別の名前として偽にする。合わせて4字
+    以上の並び（受付担当田中さん、田中太郎さん）は、名前の前の語か氏名の全体のことがあるので、今までどおり真。"""
+    if not other.endswith(name, 0, position):
+        return False
+    if not name or not all(_is_name_kanji(char) for char in name):
+        return True
+    begin = position - len(name)
+    extra = 0
+    while extra < 3 and begin - extra > 0 and _is_name_kanji(other[begin - extra - 1]):
+        extra += 1
+    return extra == 0 or extra + len(name) > 3
 
 
 def _value_tokens(sides: _Sides, side: int, regex: re.Pattern[str]) -> list:
