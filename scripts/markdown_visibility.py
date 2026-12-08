@@ -363,8 +363,12 @@ def _fence_inner_start(raw: str, quotes: int, indent: int) -> int | None:
         return None
     rest = raw[pos:]
     lead = len(rest) - len(rest.lstrip(' \t'))
-    if indent and lead < indent and rest.strip(' \t'):
-        return None
+    if lead < indent and lead < len(rest):
+        quote_columns = len(raw[:pos].expandtabs(4))
+        if len(raw[: pos + lead].expandtabs(4)) - quote_columns < indent:
+            return None
+        # Keep the tab visible to _closes_fence, which accepts only spaces.
+        return pos
     return pos + min(indent, lead)
 
 
