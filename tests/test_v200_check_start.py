@@ -226,7 +226,12 @@ class StartTests(ManagedCase):
             path.touch()
             os.utime(str(path), (old, old))
         self.assertEqual(self.run_check()['status'], 'executed')
+        # 3.5.0: a fresh empty reservation (another run still checking) refuses only this run and keeps the
+        # registration; the limit is reached only by written records.
         (folder / 'attempt-9.json').touch()
+        self.assertEqual(self.run_check(code=1)['reason'], 'run_busy')
+        self.assertEqual(self.entry(run_id)['status'], 'active')
+        (folder / 'attempt-9.json').write_bytes(b'{}\n')
         self.assertEqual(self.run_check(code=1)['reason'], 'run_limit')
 
     def test_h11_export_exact_read_only_and_idempotent(self):

@@ -10,7 +10,7 @@ paper は慎重表現をぼかしとして削る規則がないので、外す�
 """
 
 from __future__ import annotations
-__version__ = "3.4.1"
+__version__ = "3.5.0"
 
 import os
 from pathlib import Path
@@ -4873,6 +4873,9 @@ _SLIDE_MESSAGE = ("スライドの見出しや1行の箇条で、間を作るだ
 # 含むときは、伏せた所のあとから切り出して頭に「…」を付ける（引用の中の読点まで外す候補と読み違えないように）
 _SLIDE_ATX = _lazy_compile(r"^ {0,3}(#{1,6})(?:[ \t]+|$)")
 _SLIDE_HEADING_COMMA = _lazy_compile(r"、|(?<![0-9０-９])，|，(?![0-9０-９]{3}(?![0-9０-９]))")
+# 3.5.0: 見出しの、対になった半角の単引用符。英数字のすぐあとの「'」は語の中のアポストロフィー（It's）なので開きにせず、
+# 英数字のすぐ前の「'」は閉じにしない。
+_SLIDE_SINGLE_QUOTES = _lazy_compile(r"(?<![A-Za-z0-9])'[^'\n]+'(?![A-Za-z0-9])")
 _SLIDE_HEADING_MESSAGE = ("スライドの見出しの読点（当たった言い方: {}）の候補です。カギ括弧や引用符の中と数字の区切りを除き、"
                           "見出しには読点を残しません。並べた語は「・」でつなぎ、条件や逆接、理由を表す語は残して読点だけを外すか、"
                           "語順を変えて短くしてください。依頼で見出しの形が決まっているときと文書の題は直しません。")
@@ -4906,8 +4909,9 @@ def _v240_slide_single_lines(analysis: dict) -> list[int]:
     return out
 
 
-def _v240_slide_texts(analysis: dict, line_no: int) -> tuple[str, str, list[int]]:
-    """(見える文字、伏せた所を「＿」にした文字、見える文字の各字の元の行での位置)。太字の記号は外す。"""
+def _v240_slide_texts(analysis: dict, line_no: int, heading: bool = False) -> tuple[str, str, list[int]]:
+    """(見える文字、伏せた所を「＿」にした文字、見える文字の各字の元の行での位置)。太字の記号は外す。
+    3.5.0: heading のときは、対になった半角の単引用符（'甲、乙'）の中も伏せる（_SLIDE_SINGLE_QUOTES）。"""
     raw = analysis["lines"][line_no - 1]["raw"]
     visible_raw = _prose_visible_text(analysis, line_no)
     if len(visible_raw) == len(raw):
@@ -4930,6 +4934,8 @@ def _v240_slide_texts(analysis: dict, line_no: int) -> tuple[str, str, list[int]
         masked = _mask_quoted_segments_sparse(masked)
     if "“" in masked or '"' in masked or "‘" in masked:
         masked = _V220_QUOTES.sub(lambda m: " " * len(m.group()), masked)
+    if heading and "'" in masked:
+        masked = _SLIDE_SINGLE_QUOTES.sub(lambda m: " " * len(m.group()), masked)
     masked = _V220_IDENTIFIER.sub(lambda m: " " * len(m.group()), masked)
     if len(masked) != len(visible):
         return visible, masked, positions
@@ -5001,7 +5007,7 @@ def _v240_slide_comma_findings(analysis: dict, findings: list[dict], doc_type: s
         heading = row["kind"] == "heading" and line_no != title and bool(_SLIDE_ATX.match(row["content"]))
         if "、" not in row["raw"] and not (heading and "，" in row["raw"]):
             continue
-        visible, scan, positions = _v240_slide_texts(analysis, line_no)
+        visible, scan, positions = _v240_slide_texts(analysis, line_no, heading)
         marker = _SLIDE_LEAD.match(scan)
         assert marker is not None
         lead = marker.end()

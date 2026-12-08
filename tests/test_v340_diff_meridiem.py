@@ -189,14 +189,17 @@ class ItemSwapTest(unittest.TestCase):
                 self.assertEqual(found, [("replaced", ["1時", "3時", "4時", "6時"], ["16時", "18時", "13時", "15時"])])
                 self.assertEqual(result["fail_on_meaning_risk_count"], 1)
 
-    def test_merged_split_or_reworded_swaps_are_known_limits(self):
-        """文をまとめたり分けたりして書いた入れ替えは打ち消す（限界。3.3.0 は数値の候補を出していた。午後のない同じ形のまとめと
+    def test_merged_split_or_reworded_swaps_keep_the_330_candidates(self):
+        """文をまとめたり分けたりして書いた入れ替えは、3.4.0 と 3.4.1 では打ち消していた（限界）。3.5.0 からは、組の文と前後の
+        組にならなかった文の項目の名前で見分けて、3.3.0 と同じ数値の候補を出す（test_v350_meridiem.py。午後のない同じ形のまとめと
         分けは 3.3.0 からも出ない）。言い換えて値の並びを保った入れ替え（開演は17時開始で、開場は18時開始）は、3.4.1 から
         項目の名前で見分けて出す（test_v341_issue76.py）。"""
-        for old, new in (("会議は午後3時です。懇親会は午後6時です。", "会議は18時、懇親会は15時です。"),
-                         ("会議は午後3時、懇親会は午後6時です。", "会議は18時です。懇親会は15時です。")):
+        for old, new, found in (("会議は午後3時です。懇親会は午後6時です。", "会議は18時、懇親会は15時です。",
+                                 [("replaced", ["3時"], ["18時", "15時"]), ("lost", ["6時"], [])]),
+                                ("会議は午後3時、懇親会は午後6時です。", "会議は18時です。懇親会は15時です。",
+                                 [("replaced", ["3時", "6時"], ["15時"]), ("added", [], ["18時"])])):
             with self.subTest(old=old, new=new):
-                self.assertEqual(number_risks(old, new), [])
+                self.assertEqual([(r["subkind"], r["detail"]["removed"], r["detail"]["added"]) for r in number_risks(old, new)], found)
 
     def test_reorder_with_a_word_after_the_time_keeps_the_old_candidate(self):
         """結び付きを保った並べ替えでも、時刻のあとに語を足すと結び付きが変わったと読み、3.3.0 と同じ誤った数値の候補が出る（限界）。"""
