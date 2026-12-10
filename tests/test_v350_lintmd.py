@@ -67,6 +67,28 @@ class FenceInContainersTests(unittest.TestCase):
         self.assertEqual(kinds("> - ```\n>   code\n>\n> " + SENTENCE + "\n")[:4], ["code", "code", "code", "quote"])
         self.assertEqual(lines_of("- ```\n  code\n- " + SENTENCE + "\n"), [3])
 
+    def test_tab_keeps_the_next_line_in_an_unclosed_list_fence(self):
+        for marker, indent in (("- ", "\t"), ("1. ", " \t")):
+            with self.subTest(marker=marker, indent=indent):
+                inside = " " * len(marker) + SENTENCE
+                text = f"{marker}```text\n{indent}設定値\n{inside}\n{SENTENCE}\n"
+                self.assertEqual(kinds(text)[:4], ["code", "code", "code", "paragraph"])
+                self.assertEqual(lines_of(text), [4])
+
+    def test_tab_stops_in_a_quoted_list_include_the_quote_prefix(self):
+        for prefix in (">\t", "> \t"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(kinds(f"> - ```\n{prefix}code\n>   text\n")[2], "code")
+                self.assertEqual(kinds(f"> 1. ```\n{prefix}code\n>    text\n")[2], "quote")
+
+    def test_tab_after_the_list_marker_sets_the_fence_indent(self):
+        self.assertEqual(kinds("> 1.\t```\n> \t code\n>    text\n")[2], "quote")
+        self.assertEqual(kinds("> 1.\t```\n> \t    code\n>       text\n")[2], "code")
+
+    def test_tab_indented_closing_marker_keeps_older_reading(self):
+        self.assertEqual(kinds("- ```\n\t```\n  text\n")[2], "code")
+        self.assertEqual(lines_of("-\t```text\n \t```\n    " + SENTENCE + "\n"), [3])
+
     def test_closed_fence_in_list_item(self):
         text = "- 手順\n  ```\n  - " + SENTENCE + "\n  ```\n  " + SENTENCE + "\n"
         self.assertEqual(kinds(text)[:5], ["list", "code", "code", "code", "list"])
@@ -99,6 +121,12 @@ class FenceDiffTests(unittest.TestCase):
 
     def test_code_line_after_marker_is_code_in_diff(self):
         found = self.risks("```\n- ```\n締切は3日です。\n```\n", "```\n- ```\n締切は5日です。\n```\n")
+        self.assertIn(("protected", "code"), found)
+        self.assertNotIn(("number", "replaced"), found)
+
+    def test_number_after_a_tab_in_a_list_fence_is_code(self):
+        old = "- ```text\n\t設定値\n  締切は3日です。\n"
+        found = self.risks(old, old.replace("3日", "5日"))
         self.assertIn(("protected", "code"), found)
         self.assertNotIn(("number", "replaced"), found)
 

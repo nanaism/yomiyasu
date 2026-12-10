@@ -350,22 +350,34 @@ def _quote_prefix_end(raw: str, count: int) -> int | None:
     return pos
 
 
-def _fence_inner_start(raw: str, quotes: int, indent: int) -> int | None:
+def _fence_indent(raw: str, quote_end: int, prefix_end: int) -> int:
+    """List indent in columns. A quote marker uses just one column of a following tab."""
+    quote = raw[:quote_end]
+    if quote.endswith("\t"):
+        quote = quote[:-1] + " "
+    return len(raw[:prefix_end].expandtabs(4)) - len(quote.expandtabs(4))
+
+
+def _fence_inner_start(raw: str, fence: tuple) -> int | None:
     """Content start of a row inside an open fence whose containers are known.
 
     The row keeps the fence's quotes and, for a fence in a list item, the
     item's indent (blank rows always stay). Returns None when the row leaves
-    those containers; only the fence's own markers are removed, so a '-' or
-    '>' in the code stays part of the code.
+    those containers. Test list membership in columns, but strip the original
+    character count so closing markers keep their previous interpretation.
     """
+    mark, length, quotes, (chars, columns), _, _ = fence
     pos = _quote_prefix_end(raw, quotes)
     if pos is None:
         return None
     rest = raw[pos:]
     lead = len(rest) - len(rest.lstrip(' \t'))
-    if indent and lead < indent and rest.strip(' \t'):
-        return None
-    return pos + min(indent, lead)
+    if lead < columns and lead < len(rest):
+        if rest[lead] == mark and _closes_fence(rest[lead:], mark, length):
+            return pos + chars if lead >= chars else None
+        if _fence_indent(raw, pos, pos + lead) < columns:
+            return None
+    return pos + min(chars, lead)
 
 
 def _closes_fence(content: str, mark: str, length: int) -> bool:
@@ -608,7 +620,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             # the fence's quotes but leaves its list item ends the code before
             # it and is read again as ordinary Markdown. A row whose quotes
             # cannot be matched this way takes the older path below.
-            inner = _fence_inner_start(raw, fence[2], fence[3])
+            inner = _fence_inner_start(raw, fence)
             if inner is None and _quote_prefix_end(raw, fence[2]) is not None:
                 # When this row or the next row with the fence's mark has the
                 # shape of its closing fence (at any indent), the rows up to it
@@ -669,13 +681,13 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             marker = _FENCE_OPEN.match(content)
             if marker and not (marker.group(1)[0] == '`' and '`' in marker.group(2)):
                 kind = 'code'
-                # (mark, length, quotes, list indent inside the quotes or None, list item).
+                # (mark, length, quotes, (indent chars, columns) or None, list item, closer row).
                 # None keeps the older row handling for a fence whose containers
                 # are not quotes followed by list items (for example "- > ```").
                 opened = _quote_prefix_end(raw, depth)
                 indent = None
                 if opened is not None and opened <= prefix and (list_item or opened == prefix):
-                    indent = prefix - opened
+                    indent = (prefix - opened, _fence_indent(raw, opened, prefix)) if list_item else (0, 0)
                 fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None)
             elif _columns(content) >= 4 and (current is None or current['kind'] == 'code'):
                 kind = 'code'
