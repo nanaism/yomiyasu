@@ -635,6 +635,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
         if inner is not None:
             assert fence is not None
             prefix, depth, list_item = inner, fence[2], fence[4]
+            own_marker = False
         else:
             prefix, depth, list_item = _containers(raw)
             quote_prefix, quote_depth, _ = _containers(raw, allow_list=False)
@@ -644,6 +645,9 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                     or (current is not None and current['kind'] in ('paragraph', 'quote', 'list')
                         and _SETEXT.match(quote_content))):
                 prefix, depth, list_item = quote_prefix, quote_depth, False
+            # A row with its own list marker; a row below that only continues
+            # the item (the two branches after this one) has none.
+            own_marker = list_item
             if list_item:
                 active_list_indent = prefix
             elif active_list_indent and depth and prefix >= active_list_indent:
@@ -687,7 +691,12 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 opened = _quote_prefix_end(raw, depth)
                 indent = None
                 if opened is not None and opened <= prefix and (list_item or opened == prefix):
-                    indent = (prefix - opened, _fence_indent(raw, opened, prefix)) if list_item else (0, 0)
+                    # Tab stops give the item's content column only on a row with
+                    # its own list marker. A fence on a row that continues an item
+                    # keeps the character count, as in 3.5.0: that row's own indent
+                    # is not the item's column.
+                    columns = _fence_indent(raw, opened, prefix) if own_marker else prefix - opened
+                    indent = (prefix - opened, columns) if list_item else (0, 0)
                 fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None)
             elif _columns(content) >= 4 and (current is None or current['kind'] == 'code'):
                 kind = 'code'
