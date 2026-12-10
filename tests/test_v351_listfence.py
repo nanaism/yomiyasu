@@ -1,12 +1,16 @@
 """3.5.1: リスト項目の中のコードの囲みを、4列ごとのタブ位置まで広げた列で読む（PR #101。作者は yutaro1985 さん）。
 
 PR #101 は、囲みの続きの行がリスト項目を抜けたかどうかを、行頭の字の数ではなく、タブ位置まで広げた列で決める。
-3.5.1 では、列で測るのを、囲みを開く行に自分のリストの記号があるときだけにした。前の行の項目を受け継いだ行
-（「- 手順」の次の行をタブと空白で字下げして開いた囲みなど）は、3.5.0 と同じく字の数で測る。その行の字下げは
-項目の中身の列ではないので、列で測ると、次の続きの行で項目を抜けたと読み、コードを早く終えていた。
-リストの記号のすぐあとにタブを置いた項目では、中身は4列目から始まるので、続きの行の字下げが4列に届かない行は、
-CommonMark と同じく項目を抜けた本文と読む。コードの行をタブで字下げし、閉じの行を4列以上字下げした項目
-（「10. 」の項目など）では、閉じの行のあとの行を項目の本文と読む。3.5.0 は、どちらもコードと読んでいた。
+3.5.1 では、続きの行が項目にとどまるのに要る深さ（項目の中身の列）を列で決めるのを、囲みを開く行に自分の
+リストの記号があるときだけにした。前の行の項目を受け継いだ行（「- 手順」の次の行をタブと空白で字下げして開いた
+囲みなど）では、その深さを 3.5.0 と同じく字の数のままにする（「- 手順」の項目なら記号の行の「- 」の2字）。
+PR #101 のままでは開いた行の行頭を列で測って深さにしていたので、タブを含む字下げでは項目の中身の列より深くなることが
+あり、そうなると次の続きの行で項目を抜けたと読んで、コードを早く終えていた。続きの行の字下げは、どちらの囲みでも列で測る。
+リストの記号（「-」や「1.」）のすぐあとにタブを置いた項目では、続きの行に4列の字下げが要るので、字下げが4列に届かない
+行は、CommonMark と同じく項目を抜けた本文と読む（3.5.0 は字下げの字の数が記号とタブの字の数以上の行をコードと読んでいた）。
+コードの行をタブで字下げした閉じのある囲みでは、閉じのあとの行も項目の中の行と読み、空白4つで字下げした行など
+（「- 」や「1. 」の項目、「10. 」の項目や入れ子の項目の本文）を、CommonMark と同じく項目の本文と読む
+（3.5.0 はタブで字下げしたコードの行で項目を抜けたと読み、閉じのあとの4列以上字下げした行をコードと読んでいた）。
 
 文はすべて合成の文。
 """
@@ -38,7 +42,8 @@ def risks(old, new):
 
 
 class FenceOnContinuingRowTests(unittest.TestCase):
-    """記号のない行で開いた囲み（前の行の項目を受け継ぐ）は、3.5.0 と同じく字の数で測る。"""
+    """記号のない行で開いた囲み（前の行の項目を受け継ぐ）では、続きの行が項目にとどまるのに要る深さを、
+    3.5.0 と同じく字の数のままにする（引用の外の行なら、項目の記号の行で決まる字の数）。続きの行の字下げは列で測る。"""
 
     # （文の形、囲みを開いた行の番号（0から））。どれも CommonMark では、開いた行の次の行もコード
     CASES = (
@@ -65,6 +70,16 @@ class FenceOnContinuingRowTests(unittest.TestCase):
                 self.assertNotIn(("number", "replaced"), found)
                 self.assertEqual(fail, 0)
 
+    def test_tab_indented_code_below_a_space_indented_fence(self):
+        # 項目の次の行を空白3つで字下げして開き、コードの行をタブで字下げした囲み。続きの行は列で測るので、タブの行（4列）は
+        # 項目にとどまるのに要る深さ（記号の行の「1. 」の3字）に届き、そのあとの項目の字下げの行までコード（3.5.0 は本文と読んでいた）
+        old = "1. 設定を書きます。\n   ```yaml\n\ttimeout: 30\n   " + DEADLINE + "\n"
+        self.assertEqual(kinds(old)[:4], ["list", "code", "code", "code"])
+        found, fail = risks(old, old.replace("3日", "5日"))
+        self.assertIn(("protected", "code"), found)
+        self.assertNotIn(("number", "replaced"), found)
+        self.assertEqual(fail, 0)
+
 
 class FenceOnMarkerRowTests(unittest.TestCase):
     """記号のある行で開いた囲みは、タブ位置まで広げた列で測る（PR #101）。"""
@@ -78,7 +93,7 @@ class FenceOnMarkerRowTests(unittest.TestCase):
         self.assertEqual(fail, 0)
 
     def test_tab_after_the_marker_needs_four_columns(self):
-        # 記号のすぐあとのタブで、中身は4列目から始まる。2列の行は項目を抜けた本文（3.5.0 はコードと読んでいた）
+        # 記号のすぐあとのタブで、続きの行に4列の字下げが要る。2列の行は項目を抜けた本文（3.5.0 はコードと読んでいた）
         text = "-\t```\n  " + SENTENCE + "\n"
         self.assertEqual(kinds(text)[:2], ["code", "list"])
         self.assertEqual(metaphor_lines(text), [2])
@@ -90,10 +105,11 @@ class FenceOnMarkerRowTests(unittest.TestCase):
         self.assertEqual(kinds("-\t```\n    " + SENTENCE + "\n")[:2], ["code", "code"])
 
     def test_text_after_a_closing_marker_is_item_text(self):
-        # コードの行をタブで字下げした、閉じのある囲み。閉じのあとの行は項目の本文（3.5.0 はコードと読んでいた）
-        text = "10. ```go\n\tx := 3\n    ```\n    " + SENTENCE + "\n"
-        self.assertEqual(kinds(text)[:4], ["code", "code", "code", "list"])
-        self.assertEqual(metaphor_lines(text), [4])
+        # コードの行をタブで字下げした、閉じのある囲み。閉じのあとの空白4つで字下げした行は項目の本文（3.5.0 はコードと読んでいた）
+        for text in ("10. ```go\n\tx := 3\n    ```\n    " + SENTENCE + "\n", "- ```go\n\tx := 3\n  ```\n    " + SENTENCE + "\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[:4], ["code", "code", "code", "list"])
+                self.assertEqual(metaphor_lines(text), [4])
 
 
 if __name__ == "__main__":

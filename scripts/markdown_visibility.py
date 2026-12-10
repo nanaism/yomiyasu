@@ -691,10 +691,13 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 opened = _quote_prefix_end(raw, depth)
                 indent = None
                 if opened is not None and opened <= prefix and (list_item or opened == prefix):
+                    # The depth a row inside the fence needs to stay in the item.
                     # Tab stops give the item's content column only on a row with
-                    # its own list marker. A fence on a row that continues an item
-                    # keeps the character count, as in 3.5.0: that row's own indent
-                    # is not the item's column.
+                    # its own list marker. On a row that continues an item, keep
+                    # 3.5.0's depth in characters (for an unquoted row, prefix is
+                    # the item's indent from its marker row): measured in columns,
+                    # this row's indent can pass the item's column. Rows inside the
+                    # fence are still measured in columns (_fence_inner_start).
                     columns = _fence_indent(raw, opened, prefix) if own_marker else prefix - opened
                     indent = (prefix - opened, columns) if list_item else (0, 0)
                 fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None)
