@@ -4532,11 +4532,19 @@ _CALQUE_HEAD = _lazy_compile(r"(?<![ァ-ヴー])(?:行|文|段落|項目|一覧|
 # 便箋の罫を拾わないため。livedoor、human_oga、自分の文書で0件の形）。
 # 枝: 前後に漢字のない1字の枝で、同じ文に git の語（_CALQUE_BRANCH_CONTEXT）があるとき（branch）。マージンとブランチ（brunch）は
 #     git の語に数えない。
+#     git の語がなくても、git の branch と分かる言い方（_CALQUE_BRANCH_FORM）なら当てる。作業用・検証用・修正用・ローカル・
+#     リモート・既定・デフォルト・コミット済み・レビュー中の「〜の枝」、「枝を切り替え」、「枝にコミット」
+#     「枝にプッシュ」「枝に push」「枝に積む」の形。積は積ん・積む・積みだけで、雪の積もる・積まれる・積雪・積み重なる・積み上がる
+#     は外す。どれも前後に漢字のある枝（枝豆、枝分かれ、小枝）と、枝ばさみ・枝ぶりは外す。マージ済み・未マージの枝は、マージが git の語なので上の条件で当たる。
 # 題: PR、コミット、issue、README の「題」（title）の形だけ。自己PR、商品PR、ブランドPR のような前に漢字かカタカナが付く PR は外す。
 # 罫: 前後に漢字のない1字の罫で、同じ文にスタイルの語（_CALQUE_STYLE_CONTEXT。CSS、border、px、HTML）があるとき（border）。
 #     「表の罫」「セルの罫」は組版や表計算で使う言い方なので、それだけでは当てない。
 _CALQUE_BRANCH = _lazy_compile(r"(?<![一-龥々〆ヵヶ])枝(?![一-龥々〆ヵヶ])")
 _CALQUE_BRANCH_CONTEXT = _lazy_compile(r"(?<![A-Za-z])(?:git|Git|GitHub|main|master|rebase|worktree)(?![A-Za-z])|マージ(?!ン)|プルリク")
+_CALQUE_BRANCH_FORM = _lazy_compile(
+    r"(?:(?<![一-龥々〆ヵヶ])(?:作業|検証|修正)用|(?<![ァ-ヴー])(?:ローカル|リモート|デフォルト)|(?<![一-龥々〆ヵヶ])既定"
+    r"|コミット済み|レビュー中)の枝(?![一-龥々〆ヵヶ]|ばさみ|ぶり)"
+    r"|(?<![一-龥々〆ヵヶ])枝(?:を切り替え|に(?:コミット|プッシュ|\s?push(?![A-Za-z])|積(?:ん|む|み(?!重|上|あが|かさ))))")
 _CALQUE_TITLE = _lazy_compile(r"(?:(?<![A-Za-z一-龥々〆ヵヶァ-ヴー])PR|(?<![A-Za-z])(?:プルリク(?:エスト)?|コミット|issue|Issue|イシュー|README))"
                               r"\s?の題(?![一-龥々〆ヵヶ])")
 _CALQUE_RULE = _lazy_compile(r"(?<![一-龥々〆ヵヶ])(?<!飾り)罫(?![一-龥々〆ヵヶ])")
@@ -4585,7 +4593,8 @@ def _calque_type4(sentence: str, words: list[str], skip_version: bool = False) -
     if "頭" in sentence and _CALQUE_HEAD.search(sentence):
         words.append("頭")
         found = True
-    if "枝" in sentence and _CALQUE_BRANCH.search(sentence) and _CALQUE_BRANCH_CONTEXT.search(sentence):
+    if "枝" in sentence and (_CALQUE_BRANCH_FORM.search(sentence)
+                            or (_CALQUE_BRANCH.search(sentence) and _CALQUE_BRANCH_CONTEXT.search(sentence))):
         words.append("枝")
         found = True
     if "の題" in sentence and _CALQUE_TITLE.search(sentence):
