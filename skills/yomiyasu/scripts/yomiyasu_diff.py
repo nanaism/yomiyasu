@@ -5389,7 +5389,7 @@ _ITEM_NAME = _lazy_compile("(?:\\*{1,3}|_{1,3})?((?:お|ご)?" + _ITEM_NAME_BODY
 _ITEM_NAME_KANA = _lazy_compile("[ \t\u3000]*(?:\\*{1,3}|_{1,3})?([\u3041-\u3096]+" + _ITEM_NAME_BODY + ")" + _ITEM_NAME_TAIL)
 
 
-_NOT_HOUR_AFTER = "間点期代給速差"         # 「時」のあとがこの字なら時刻の時ではない（3 時間、2 時点）
+_NOT_HOUR_AFTER = frozenset("間点期代給速差")         # 「時」のあとがこの字なら時刻の時ではない（3 時間、2 時点）
 
 
 def _item_hour(number: _Number) -> bool:
@@ -5453,14 +5453,16 @@ def _meridiem_items_around(sides: _Sides, side: int, sentence: _Sentence, conver
     """3.5.0（issue 78）: 組の文と、前とあとの組にならなかった文（extra。_leading_unpaired と _following_unpaired）の、項目の名前と
     時の値の並び（_meridiem_items）をつないだもの。名前の取れない時の数が1つでもあれば None。kana は _meridiem_items と同じ。"""
     items = _meridiem_items(sides.texts[side], sentence, converted, origin, kana)
+    if items is None:
+        return None
     for other, numbers in extra or ():
-        if items is None:
-            return None
         more = _meridiem_numbers(sides.texts[side], other, numbers, True)
         if more is None:
             more = (list(numbers), list(range(len(numbers))))
         found = _meridiem_items(sides.texts[side], other, more[0], more[1], kana)
-        items = None if found is None else items + found
+        if found is None:
+            return None
+        items.extend(found)
     return items
 
 
@@ -5846,8 +5848,8 @@ class _MeridiemWide:
             both = Counter(converted for _, converted in picked_old.elements()) & Counter(converted for _, converted in picked_new.elements())
             remaining = (set(converted for raw, converted in olds if raw in remains[0])
                          | set(converted for raw, converted in news if raw in remains[1]))
-            if remaining & set(both):
-                both = Counter()
+            for value in remaining:
+                both.pop(value, None)
             for picked, used in ((picked_old, used_old), (picked_new, used_new)):
                 left = Counter(both)
                 for key in sorted(picked.elements()):
