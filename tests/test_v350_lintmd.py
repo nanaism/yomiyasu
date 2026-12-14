@@ -85,8 +85,9 @@ class FenceInContainersTests(unittest.TestCase):
         self.assertEqual(kinds("> 1.\t```\n> \t code\n>    text\n")[2], "quote")
         self.assertEqual(kinds("> 1.\t```\n> \t    code\n>       text\n")[2], "code")
 
-    def test_tab_indented_closing_marker_keeps_older_reading(self):
-        self.assertEqual(kinds("- ```\n\t```\n  text\n")[2], "code")
+    def test_tab_indented_closing_marker_reads_like_spaces(self):
+        # 3.6.0 から、タブで字下げした閉じの行は、空白4つで字下げした閉じの行と同じく囲みを閉じる（3.5.0 と 3.5.1 はコードのまま）
+        self.assertEqual(kinds("- ```\n\t```\n  text\n")[2], "list")
         self.assertEqual(lines_of("-\t```text\n \t```\n    " + SENTENCE + "\n"), [3])
 
     def test_closed_fence_in_list_item(self):
