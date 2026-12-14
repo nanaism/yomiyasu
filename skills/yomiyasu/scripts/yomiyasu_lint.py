@@ -4897,6 +4897,16 @@ _SLIDE_HEADING_MESSAGE = ("スライドの見出しの読点（当たった言�
                           "語順を変えて短くしてください。依頼で見出しの形が決まっているときと文書の題は直しません。")
 
 
+def _slide_heading_content(row: dict) -> str:
+    """3.6.0: 見出しの行の中身を、行の頭からタブを4列ごとのタブ位置まで広げた字で、入れ物の端の列（markdown_visibility の
+    content_column）から切り出したもの（issue #104。中身がタブで始まる見出しと、入れ物の端をまたぐタブのある行を、空白で書いた
+    同じ行と同じに読む。タブのない行は content のまま）。"""
+    raw = row["raw"]
+    if "\t" not in raw:
+        return row["content"]
+    return raw.expandtabs(4)[row["content_column"]:]
+
+
 def _v240_slide_single_lines(analysis: dict) -> list[int]:
     """1行で終わる見出し、箇条、段落の行の番号。続きの行がある箇条と、複数行の段落の行は入れない。"""
     rows = analysis["lines"]
@@ -4982,7 +4992,7 @@ def _v340_slide_title(rows: list[dict]) -> int | None:
             continue
         if first is None:
             first = row["line"]
-        atx = _SLIDE_ATX.match(row["content"])
+        atx = _SLIDE_ATX.match(_slide_heading_content(row))
         if atx and len(atx.group(1)) == 1:
             level1.append(row["line"])
     return first if first is not None and level1 == [first] else None
@@ -5020,7 +5030,7 @@ def _v240_slide_comma_findings(analysis: dict, findings: list[dict], doc_type: s
     title = _v340_slide_title(rows)
     for line_no in _v240_slide_single_lines(analysis):
         row = rows[line_no - 1]
-        heading = row["kind"] == "heading" and line_no != title and bool(_SLIDE_ATX.match(row["content"]))
+        heading = row["kind"] == "heading" and line_no != title and bool(_SLIDE_ATX.match(_slide_heading_content(row)))
         if "、" not in row["raw"] and not (heading and "，" in row["raw"]):
             continue
         visible, scan, positions = _v240_slide_texts(analysis, line_no, heading)

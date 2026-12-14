@@ -48,6 +48,7 @@ class MarkdownLine(TypedDict):
     ending: str
     content_start: int
     content: str
+    content_column: int
     quote_depth: int
     list_item: bool
     kind: str
@@ -612,7 +613,9 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
     # like the same row written with spaces (issue #104). Each line still
     # reports its own characters: content and content_start start at the
     # first character past the containers (a tab that crosses the edge of the
-    # containers belongs to them).
+    # containers belongs to them). content_column is the column of that edge
+    # on the expanded row (equal to content_start - start on a row without
+    # tabs), for readers that compare indents or read the expanded content.
     expanded_rows = raw_rows if '\t' not in text else [
         (start, raw.expandtabs(4) if '\t' in raw else raw, ending) for start, raw, ending in raw_rows]
     block_contents: list[str] = []
@@ -671,7 +674,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
         cut = prefix if original is raw else _char_at_column(original, prefix)
         stripped = content.strip(' \t')
         info: MarkdownLine = {'line': index + 1, 'raw': original, 'start': start, 'ending': ending,
-                'content_start': start + cut, 'content': original[cut:],
+                'content_start': start + cut, 'content': original[cut:], 'content_column': prefix,
                 'quote_depth': depth, 'list_item': list_item, 'kind': 'paragraph'}
         if cut:
             protected.append((start, start + cut, 'container_prefix'))

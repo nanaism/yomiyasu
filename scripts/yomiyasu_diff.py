@@ -3377,6 +3377,21 @@ _HEADING_SHOWN = 3              # 1つの文に挙げる行の組の数（ほか
 _HEADING_LINE_WIDTH = 30        # 行を挙げるときの字数の上限（超えたら「…」で切る）
 
 
+def _content_column(row: dict) -> int:
+    """3.6.0: 行の入れ物（引用の記号、リストの項目）の端の列（markdown_visibility の content_column。タブは行の頭から4列ごとの
+    タブ位置まで広げて数える）。入れ物の端をまたぐタブは字では入れ物の側に入るので、content_start から数えると端より奥の列に
+    なる（>\t見出し の端は2列目）。タブで書いた行を、空白で書いた同じ行と同じに比べるため（issue #104）。タブのない行では
+    content_start - start と同じ。"""
+    return row["content_column"]
+
+
+def _expanded_content(row: dict) -> str:
+    """3.6.0: 行の中身を、行の頭からタブを4列ごとのタブ位置まで広げた字で、入れ物の端の列から切り出したもの（タブのない行は
+    content のまま）。"""
+    raw = row["raw"]
+    return raw.expandtabs(4)[row["content_column"]:] if "\t" in raw else row["content"]
+
+
 def _heading_rows(analysis: dict) -> tuple[dict, dict]:
     """見出しのブロックごとの {最初の行の位置（0から）: (段, 印と空白を除いた文字)} と、見出しのブロックの行の位置から
     その見出しの最初の行の位置への対応（setext の下線の行を含む）。段は ATX なら # の数、setext なら = は1、- は2。"""
@@ -3387,15 +3402,16 @@ def _heading_rows(analysis: dict) -> tuple[dict, dict]:
             continue
         first = block["lines"][0]
         indexes = [row["line"] - 1 for row in block["lines"]]
-        match = _ATX.match(first["content"]) if len(block["lines"]) == 1 else None
+        match = _ATX.match(_expanded_content(first)) if len(block["lines"]) == 1 else None
         if match:
             level = len(match.group(2))
         else:
             after = indexes[-1] + 1
             if after >= len(rows) or rows[after]["kind"] != "heading_underline":
                 continue
-            # 箇条書きの項目のあとの、字下げのない「-」「---」は次の項目か区切り線で、下線ではない（数えない）
-            if rows[after]["content_start"] - rows[after]["start"] < first["content_start"] - first["start"]:
+            # 箇条書きの項目のあとの、字下げのない「-」「---」は次の項目か区切り線で、下線ではない（数えない）。3.6.0: 字の数でなく
+            # 列で比べる（タブで字下げした下線を、空白で字下げした同じ下線と同じに読む）
+            if _content_column(rows[after]) < _content_column(first):
                 continue
             indexes.append(after)
             level = 1 if rows[after]["content"].strip().startswith("=") else 2
