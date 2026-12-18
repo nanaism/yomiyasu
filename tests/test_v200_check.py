@@ -335,19 +335,19 @@ def main_insertion_point(source):
 
 
 def inject_cli_exit_3(path):
-    """スクリプトとして動かしたときだけ終了コード3で終わるようにする（import の振る舞いは変えない）。"""
+    """読み込みの時点で終了コード3で終わるようにする。"""
     inject_cli_code(path, ("import sys as _yomiyasu_test_sys",
                            "_yomiyasu_test_sys.stderr.write(\"internal error injected by test_v200_check\\n\")",
                            "_yomiyasu_test_sys.exit(3)"))
 
 
 def inject_cli_code(path, code_lines):
-    """スクリプトとして動かしたときだけ、code_lines（字下げなしの行）を最初に実行する（import の振る舞いは変えない）。
+    """code_lines（字下げなしの行）を、子として読み込まれたときだけ実行する。
     差し込む場所は main_insertion_point()。"""
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines(True)
     at = main_insertion_point(source)
-    snippet = "if __name__ == \"__main__\":\n" + "".join("    " + line + "\n" for line in code_lines)
+    snippet = "if __name__.startswith(\"_yomiyasu_child_\"):\n" + "".join("    " + line + "\n" for line in code_lines)
     path.write_bytes(("".join(lines[:at]) + snippet + "".join(lines[at:])).encode("utf-8"))
 
 
@@ -2452,7 +2452,7 @@ class TestReviewFixes(CheckCase):
             "spec.loader.exec_module(check)\n"
             "def refuse(*args, **kwargs):\n"
             "    raise BlockingIOError(35, 'Resource temporarily unavailable (test)')\n"
-            "subprocess.Popen = refuse\n"
+            "check._tool_module = refuse\n"
             "sys.exit(check.main(sys.argv[2:]))\n"
         )
         a, b = self.pair()

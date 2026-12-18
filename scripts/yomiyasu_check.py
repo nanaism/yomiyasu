@@ -32,20 +32,22 @@ import shutil  # noqa: E402
 import time  # noqa: E402
 import signal  # noqa: E402
 import hashlib  # noqa: E402
+import io  # noqa: E402
+import contextlib  # noqa: E402
 import argparse  # noqa: E402
 import datetime  # noqa: E402
 import platform  # noqa: E402
 import tempfile  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
+import importlib.machinery  # noqa: E402
 import threading  # noqa: E402
 import traceback  # noqa: E402
-import subprocess  # noqa: E402
 import unicodedata  # noqa: E402
 from collections import Counter, OrderedDict  # noqa: E402
-from collections.abc import Callable, Iterable, Sequence  # noqa: E402
+from collections.abc import Callable, Generator, Iterable, Sequence  # noqa: E402
 from pathlib import Path  # noqa: E402
-from types import FrameType, ModuleType  # noqa: E402
+from types import CodeType, FrameType, ModuleType  # noqa: E402
 from typing import NoReturn, Optional, Protocol, Tuple  # noqa: E402
 
 # 登録のロックを持つ間は、OS の排他ロックもかける（プロセスが終われば OS が外す）
@@ -1488,111 +1490,208 @@ def _wait_seconds(remaining: float) -> float | None:
     return None if remaining > _WAIT_LIMIT else remaining
 
 
+_MODULES: dict = {}
+
+
+def _tool_module(tool_path: str) -> ModuleType:
+    """ツールを import して使い回す。初期化はプロセス内で 1 回だけになる。"""
+    module = _MODULES.get(tool_path)
+    if module is None:
+        name = "_yomiyasu_child_" + Path(tool_path).stem
+        spec = importlib.util.spec_from_file_location(name, tool_path)
+        if spec is None or spec.loader is None:
+            raise ImportError("{} を読み込めません".format(tool_path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MODULES[tool_path] = module
+    return module
+
+
+def _invoke_tool(tool_path: str, argv: list[str], stderr_buffer: io.StringIO) -> int:
+    """ツールの main を呼び、終了コードを返す。SystemExit の文字列 code は標準エラーへ書く。"""
+    try:
+        result = _tool_module(tool_path).main(argv)
+        return result if isinstance(result, int) else 0
+    except SystemExit as exit_error:
+        raw = exit_error.code
+        if raw is None:
+            return 0
+        if isinstance(raw, int):
+            return raw
+        stderr_buffer.write("{}\n".format(raw))
+        return 1
+
+
+def _child_result(status: str, code: int | None, stdout: bytes | None, stderr: str, started: float,
+                  error: str | None) -> ChildResult:
+    return (status, code, stdout, stderr[:_STDERR_LIMIT], int((time.monotonic() - started) * 1000), error)
+
+
+class _RoutedStream(object):
+    """標準出力と標準エラーの代理。スレッドごとに書き込み先を振り分ける。
+
+    ツールのスレッドの書き込みはそのツールのバッファへ、それ以外は元の流れへ送る。
+    timeout で残ったスレッドが、差し替えを戻した後の元の流れへ書き込むのを防ぐ。"""
+
+    def __init__(self, real: io.TextIOBase) -> None:
+        self._real = real
+        self._buffers: dict[int, io.StringIO] = {}
+        self._lock = threading.Lock()
+
+    def attach(self, buffer: io.StringIO) -> None:
+        with self._lock:
+            self._buffers[threading.get_ident()] = buffer
+
+    def detach(self) -> None:
+        with self._lock:
+            self._buffers.pop(threading.get_ident(), None)
+
+    def busy(self) -> bool:
+        with self._lock:
+            return bool(self._buffers)
+
+    def _target(self) -> io.TextIOBase:
+        with self._lock:
+            buffer = self._buffers.get(threading.get_ident())
+        return self._real if buffer is None else buffer
+
+    def write(self, text: str) -> int:
+        return self._target().write(text)
+
+    def flush(self) -> None:
+        self._target().flush()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._target(), name)
+
+
 class _Children(object):
-    """lint と diff の子プロセスを、同じ締め切り（開始から --timeout 秒）で並べて動かす。
-
-    check が外から止められたとき（SIGTERM、SIGHUP、Ctrl+C）は、呼ぶ側が stop() で動いている子を止める。止めないと、
-    子は親を失ったまま最後まで動き続ける（反証で見つけた例）。
-
-    cwd は子の作業フォルダ（3.0.0）。lint と diff は作業フォルダの外のファイルと点で始まる部分を含むパスを読まないので、
-    写しのフォルダ（.yomiyasu/inputs/ か一時フォルダ）を子の作業フォルダにして、写しはファイルの名前だけで渡す。"""
+    """lint と diff を同一プロセスで順に動かす。返す組は元の子プロセス版と同じ。
+    並行実行はしない。timeout はスレッドの join で確かめ、超過したツールは daemon のまま残して
+    timeout として返す。stop() は次のツールの開始前にだけ効く。"""
 
     def __init__(self, timeout: float, environment: dict[str, str], cwd: str | None = None) -> None:
         self.deadline = time.monotonic() + timeout
         self.environment = environment
         self.cwd = cwd
-        self.lock = threading.Lock()
-        self.processes: list[subprocess.Popen[bytes]] = []
         self.stopped = False
-        self.threads: list[threading.Thread] = []
+        self.commands: OrderedDict[str, list[str]] = OrderedDict()
         self.results: dict[str, ChildResult] = {}
+        self._threads: list[threading.Thread] = []
 
     def start(self, name: str, command: list[str]) -> None:
-        thread = threading.Thread(target=self._run, args=(name, command))
-        thread.daemon = True
-        thread.start()
-        self.threads.append(thread)
-
-    def _run(self, name: str, command: list[str]) -> None:
-        """子を1つ動かし、results[name] に (状態, 終了コード, 標準出力, 標準エラー, ミリ秒, 誤り) を入れる。
-        終了コードが None の error は、子を起動できなかったか、待てなかったとき。どの道でも結果を必ず残す。"""
-        try:
-            self._run_one(name, command)
-        except Exception as error:  # 子を止める途中の誤りなど
-            self.results.setdefault(name, ("error", None, None, "", 0, "子プロセスを動かせません（{}: {}）".format(
-                type(error).__name__, error)))
-
-    def _run_one(self, name: str, command: list[str]) -> None:
-        started = time.monotonic()
-
-        def elapsed() -> int:
-            return int((time.monotonic() - started) * 1000)
-
-        def cannot(error: Exception) -> ChildResult:
-            return ("error", None, None, "", elapsed(), "子プロセスを動かせません（{}: {}）".format(
-                type(error).__name__, error))
-
-        remaining = self.deadline - started
-        if remaining <= 0:
-            self.results[name] = ("timeout", None, None, "", 0, "時間切れ（--timeout の秒数を使い切った）")
-            return
-        try:
-            with self.lock:
-                if self.stopped:
-                    self.results[name] = ("error", None, None, "", 0, "子プロセスを動かす前に止められました")
-                    return
-                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                           stderr=subprocess.PIPE, env=self.environment, cwd=self.cwd)
-                self.processes.append(process)
-        except Exception as error:  # 起動できない。結果を必ず残し、状態を partial にする
-            self.results[name] = cannot(error)
-            return
-        try:
-            stdout, stderr = process.communicate(timeout=_wait_seconds(remaining))
-        except subprocess.TimeoutExpired as expired:
-            # subprocess.run と同じ止め方（POSIX では、ここまでの出力が expired に入っている）
-            process.kill()
-            late = b""
-            if os.name == "nt":
-                _, late = process.communicate()
-            else:
-                process.wait()
-            stderr = (expired.stderr or late or b"").decode("utf-8", "replace")[:_STDERR_LIMIT]
-            self.results[name] = ("timeout", None, None, stderr, elapsed(), "時間切れ（--timeout の秒数を超えた）")
-            return
-        except Exception as error:  # 待てない。子を止めてから、結果を残す
-            process.kill()
-            process.wait()
-            self.results[name] = cannot(error)
-            return
-        stderr = (stderr or b"").decode("utf-8", "replace")[:_STDERR_LIMIT]
-        if process.returncode != 0:
-            self.results[name] = ("error", process.returncode, None, stderr, elapsed(),
-                                  "終了コード{}".format(process.returncode))
-            return
-        self.results[name] = ("ran", 0, stdout, stderr, elapsed(), None)
-
-    def wait(self) -> dict[str, ChildResult]:
-        for thread in self.threads:
-            thread.join()
-        return self.results
+        self.commands[name] = command
 
     def stop(self) -> None:
-        """動いている子を止める（これから起動する子も起動しない）。"""
-        with self.lock:
-            self.stopped = True
-            processes = list(self.processes)
-        for process in processes:
-            if process.poll() is None:
-                try:
-                    process.kill()
-                except OSError:
-                    pass
-        for process in processes:
+        self.stopped = True
+
+    def wait(self) -> dict[str, ChildResult]:
+        for name, command in self.commands.items():
+            self.results[name] = self._run_one(command)
+        self._restore_streams()
+        return self.results
+
+    def _restore_streams(self) -> None:
+        # 残っているツールのスレッドがある間は代理を残す（書き込みの振り分けが要るため）
+        if any(thread.is_alive() for thread in self._threads):
+            return
+        for name in ("stdout", "stderr"):
+            stream = getattr(sys, name)
+            if isinstance(stream, _RoutedStream) and not stream.busy():
+                setattr(sys, name, stream._real)
+
+    def _run_one(self, command: list[str]) -> ChildResult:
+        started = time.monotonic()
+        guard = self._guard(command, started)
+        if guard is not None:
+            return guard
+        tool_path = command[2] if len(command) > 2 else ""
+        argv = list(command[3:])
+        stdout_buffer, stderr_buffer = io.StringIO(), io.StringIO()
+        outcome = self._execute(tool_path, argv, stdout_buffer, stderr_buffer)
+        return self._verdict(outcome, stdout_buffer, stderr_buffer, started)
+
+    def _guard(self, command: list[str], started: float) -> ChildResult | None:
+        if started >= self.deadline:
+            return _child_result("timeout", None, None, "", started, "時間切れ（--timeout の秒数を使い切った）")
+        if self.stopped:
+            return _child_result("error", None, None, "", started, "同一プロセスで動かす前に止められました")
+        tool_path = command[2] if len(command) > 2 else ""
+        if Path(tool_path).name not in ("yomiyasu_lint.py", "yomiyasu_diff.py"):
+            return _child_result("error", None, None, "", started,
+                                 "同一プロセスで動かせません（対象外の子: {}）".format(Path(tool_path).name))
+        return None
+
+    def _execute(self, tool_path: str, argv: list[str], stdout_buffer: io.StringIO,
+                 stderr_buffer: io.StringIO) -> dict:
+        outcome: dict = {}
+
+        def target() -> None:
+            for stream, buffer in ((sys.stdout, stdout_buffer), (sys.stderr, stderr_buffer)):
+                if isinstance(stream, _RoutedStream):
+                    stream.attach(buffer)
             try:
-                process.wait(timeout=5)
-            except Exception:
-                pass
+                outcome["code"] = _invoke_tool(tool_path, argv, stderr_buffer)
+            except BaseException as error:  # ツール側の例外は結果へ畳む
+                outcome["error"] = error
+            finally:
+                for stream in (sys.stdout, sys.stderr):
+                    if isinstance(stream, _RoutedStream):
+                        stream.detach()
+
+        thread = threading.Thread(target=target, daemon=True)
+        self._threads.append(thread)
+        with self._swapped(tool_path, argv, stdout_buffer, stderr_buffer):
+            thread.start()
+            while thread.is_alive():
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                thread.join(min(remaining, 0.05))
+        if thread.is_alive():
+            # 超過したスレッドは daemon のまま残す（プロセス終了と共に落ちる）
+            self.stopped = True
+            return {"timeout": True}
+        self._restore_streams()
+        return outcome
+
+    def _verdict(self, outcome: dict, stdout_buffer: io.StringIO, stderr_buffer: io.StringIO,
+                 started: float) -> ChildResult:
+        stderr = stderr_buffer.getvalue()
+        if outcome.get("timeout"):
+            return _child_result("timeout", None, None, stderr, started, "時間切れ（--timeout の秒数を超えた）")
+        if "error" in outcome:
+            error = outcome["error"]
+            return _child_result("error", None, None, stderr, started,
+                                 "同一プロセスで動かせません（{}: {}）".format(type(error).__name__, error))
+        code = outcome.get("code", 0)
+        if code != 0:
+            return _child_result("error", code, None, stderr, started, "終了コード{}".format(code))
+        return _child_result("ran", 0, stdout_buffer.getvalue().encode("utf-8"), stderr, started, None)
+
+    @contextlib.contextmanager
+    def _swapped(self, tool_path: str, argv: list[str], stdout_buffer: io.StringIO,
+                 stderr_buffer: io.StringIO) -> Generator[None, None, None]:
+        """実行環境（argv、標準入出力、環境変数、作業フォルダ）を実行中だけ差し替える。"""
+        old_argv, old_stdin = sys.argv, sys.stdin
+        old_cwd, old_environ = Path.cwd(), dict(os.environ)
+        if not isinstance(sys.stdout, _RoutedStream):
+            sys.stdout = _RoutedStream(sys.stdout)  # ty: ignore[invalid-argument-type]
+        if not isinstance(sys.stderr, _RoutedStream):
+            sys.stderr = _RoutedStream(sys.stderr)  # ty: ignore[invalid-argument-type]
+        try:
+            sys.argv = [tool_path] + argv
+            sys.stdin = io.StringIO("")
+            os.environ.clear()
+            os.environ.update(self.environment)
+            if self.cwd is not None:
+                os.chdir(self.cwd)
+            yield
+        finally:
+            sys.argv, sys.stdin = old_argv, old_stdin
+            os.environ.clear()
+            os.environ.update(old_environ)
+            os.chdir(old_cwd)
 
 
 def _parse_report(stdout: bytes, name: str, version: int) -> tuple[dict | None, str | None]:
@@ -5827,3 +5926,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
