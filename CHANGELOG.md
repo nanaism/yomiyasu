@@ -2,7 +2,7 @@
 
 yomiyasu のバージョンごとの変更を書きます。1.1.2 以前の変更は、各バージョンの GitHub のリリースノートを見てください。
 
-## 3.6.0 - 2026-12-15
+## 3.6.0 - 2026-12-20
 
 v3.5.1 のあとにいただいた issue と PR をまとめたバージョンです。lint では直訳語の型4の「枝」について、同じ文に git の語がなくても branch と分かる言い方に指摘を出すようにし（kfsky さんの [PR #105](https://github.com/nanaism/yomiyasu/pull/105)）、diff の24時制の時刻の見落としを直し（yutaro1985 さんの [PR #103](https://github.com/nanaism/yomiyasu/pull/103)）、Markdown の読み方でタブを4列ごとのタブ位置まで広げて読むようにしました（Nigreb さんの [issue #104](https://github.com/nanaism/yomiyasu/issues/104)）。lint の指摘が増えるので、マイナーバージョンにしています。推敲の手順の文書では references/calques.md に「枝」の項目を足しました。SKILL.md はバージョンの行を除いて変えていません。
 
