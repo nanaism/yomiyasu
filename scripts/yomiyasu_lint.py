@@ -10,7 +10,7 @@ paper は慎重表現をぼかしとして削る規則がないので、外す�
 """
 
 from __future__ import annotations
-__version__ = "3.5.1"
+__version__ = "3.6.0"
 
 import os
 from pathlib import Path
@@ -4532,11 +4532,26 @@ _CALQUE_HEAD = _lazy_compile(r"(?<![ァ-ヴー])(?:行|文|段落|項目|一覧|
 # 便箋の罫を拾わないため。livedoor、human_oga、自分の文書で0件の形）。
 # 枝: 前後に漢字のない1字の枝で、同じ文に git の語（_CALQUE_BRANCH_CONTEXT）があるとき（branch）。マージンとブランチ（brunch）は
 #     git の語に数えない。
+#     git の語がなくても、git の branch と分かる言い方（_CALQUE_BRANCH_FORM）なら当てる。作業用・検証用・修正用・ローカル・
+#     リモート・既定・デフォルト・コミット済み・レビュー中の「〜の枝」、「枝を切り替え」、「枝にコミット」
+#     「枝にプッシュ」「枝に push」「枝に積む」の形。積は積ん・積む・積みだけで、雪の積もる・積まれる・積雪・積み重なる・積み上がる
+#     は外す。どれも前後に漢字のある枝（枝豆、枝分かれ、小枝）と、枝ばさみ・枝ぶりは外す。マージ済み・未マージの枝は、マージが git の語なので上の条件で当たる。
+#     3.6.0 で PR #105 を取り込むときに除外を足した。作業用・検証用・修正用・既定は、前が片仮名の語（ガーデニング作業用）も
+#     外す（レビュー中とコミット済みは、コードレビュー中・ローカルコミット済みの枝に当てるので外さない）。「の枝」のあとの
+#     はさみ・バサミ・ハサミ・きり（枝きりばさみ）・もの（花材のローカルの枝もの）、枝にのあとのコミットメント、プッシュのあとの
+#     片仮名（プッシュピン）、積みのあとのあげ（積みあげる）・木（積み木）・荷（積み荷）も外す。植物や木構造の文の
+#     「剪定の作業用の枝」「決定木の既定の枝」「枝に積んだ雪」には当たる（限界。形を狭めると git の文が外れるので、CHANGELOG と
+#     calques.md に書いた）。
 # 題: PR、コミット、issue、README の「題」（title）の形だけ。自己PR、商品PR、ブランドPR のような前に漢字かカタカナが付く PR は外す。
 # 罫: 前後に漢字のない1字の罫で、同じ文にスタイルの語（_CALQUE_STYLE_CONTEXT。CSS、border、px、HTML）があるとき（border）。
 #     「表の罫」「セルの罫」は組版や表計算で使う言い方なので、それだけでは当てない。
 _CALQUE_BRANCH = _lazy_compile(r"(?<![一-龥々〆ヵヶ])枝(?![一-龥々〆ヵヶ])")
 _CALQUE_BRANCH_CONTEXT = _lazy_compile(r"(?<![A-Za-z])(?:git|Git|GitHub|main|master|rebase|worktree)(?![A-Za-z])|マージ(?!ン)|プルリク")
+_CALQUE_BRANCH_FORM = _lazy_compile(
+    r"(?:(?<![一-龥々〆ヵヶァ-ヴー])(?:(?:作業|検証|修正)用|既定)|(?<![ァ-ヴー])(?:ローカル|リモート|デフォルト)"
+    r"|コミット済み|レビュー中)の枝(?![一-龥々〆ヵヶ]|ばさみ|はさみ|バサミ|ハサミ|きり|ぶり|もの)"
+    r"|(?<![一-龥々〆ヵヶ])枝(?:を切り替え|に(?:コミット(?!メント)|プッシュ(?![ァ-ヴー])|\s?push(?![A-Za-z])"
+    r"|積(?:ん|む|み(?!重|上|あが|あげ|かさ|木|荷))))")
 _CALQUE_TITLE = _lazy_compile(r"(?:(?<![A-Za-z一-龥々〆ヵヶァ-ヴー])PR|(?<![A-Za-z])(?:プルリク(?:エスト)?|コミット|issue|Issue|イシュー|README))"
                               r"\s?の題(?![一-龥々〆ヵヶ])")
 _CALQUE_RULE = _lazy_compile(r"(?<![一-龥々〆ヵヶ])(?<!飾り)罫(?![一-龥々〆ヵヶ])")
@@ -4585,7 +4600,8 @@ def _calque_type4(sentence: str, words: list[str], skip_version: bool = False) -
     if "頭" in sentence and _CALQUE_HEAD.search(sentence):
         words.append("頭")
         found = True
-    if "枝" in sentence and _CALQUE_BRANCH.search(sentence) and _CALQUE_BRANCH_CONTEXT.search(sentence):
+    if "枝" in sentence and (_CALQUE_BRANCH_FORM.search(sentence)
+                            or (_CALQUE_BRANCH.search(sentence) and _CALQUE_BRANCH_CONTEXT.search(sentence))):
         words.append("枝")
         found = True
     if "の題" in sentence and _CALQUE_TITLE.search(sentence):
@@ -4881,6 +4897,16 @@ _SLIDE_HEADING_MESSAGE = ("スライドの見出しの読点（当たった言�
                           "語順を変えて短くしてください。依頼で見出しの形が決まっているときと文書の題は直しません。")
 
 
+def _slide_heading_content(row: dict) -> str:
+    """3.6.0: 見出しの行の中身を、行の頭からタブを4列ごとのタブ位置まで広げた字で、入れ物の端の列（markdown_visibility の
+    content_column）から切り出したもの（issue #104。中身がタブで始まる見出しと、入れ物の端をまたぐタブのある行を、空白で書いた
+    同じ行と同じに読む。タブのない行は content のまま）。"""
+    raw = row["raw"]
+    if "\t" not in raw:
+        return row["content"]
+    return raw.expandtabs(4)[row["content_column"]:]
+
+
 def _v240_slide_single_lines(analysis: dict) -> list[int]:
     """1行で終わる見出し、箇条、段落の行の番号。続きの行がある箇条と、複数行の段落の行は入れない。"""
     rows = analysis["lines"]
@@ -4966,7 +4992,7 @@ def _v340_slide_title(rows: list[dict]) -> int | None:
             continue
         if first is None:
             first = row["line"]
-        atx = _SLIDE_ATX.match(row["content"])
+        atx = _SLIDE_ATX.match(_slide_heading_content(row))
         if atx and len(atx.group(1)) == 1:
             level1.append(row["line"])
     return first if first is not None and level1 == [first] else None
@@ -5004,7 +5030,7 @@ def _v240_slide_comma_findings(analysis: dict, findings: list[dict], doc_type: s
     title = _v340_slide_title(rows)
     for line_no in _v240_slide_single_lines(analysis):
         row = rows[line_no - 1]
-        heading = row["kind"] == "heading" and line_no != title and bool(_SLIDE_ATX.match(row["content"]))
+        heading = row["kind"] == "heading" and line_no != title and bool(_SLIDE_ATX.match(_slide_heading_content(row)))
         if "、" not in row["raw"] and not (heading and "，" in row["raw"]):
             continue
         visible, scan, positions = _v240_slide_texts(analysis, line_no, heading)

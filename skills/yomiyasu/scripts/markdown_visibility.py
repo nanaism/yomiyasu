@@ -6,7 +6,7 @@ not a claim to implement every CommonMark or GFM construct.
 """
 
 from __future__ import annotations
-__version__ = "3.5.1"
+__version__ = "3.6.0"
 
 import os
 from pathlib import Path
@@ -48,6 +48,7 @@ class MarkdownLine(TypedDict):
     ending: str
     content_start: int
     content: str
+    content_column: int
     quote_depth: int
     list_item: bool
     kind: str
@@ -302,6 +303,18 @@ def _columns(text: str) -> int:
     return columns
 
 
+def _char_at_column(raw: str, column: int) -> int:
+    """Index in `raw` of the first character at or past `column` of the row
+    with its tabs expanded to 4-column tab stops. A tab that crosses the
+    column belongs to the part before it."""
+    columns = 0
+    for index, ch in enumerate(raw):
+        if columns >= column:
+            return index
+        columns += 4 - columns % 4 if ch == '\t' else 1
+    return len(raw)
+
+
 def _containers(raw: str, allow_list: bool = True) -> tuple[int, int, bool]:
     # Default containers can start only with an ASCII space, a quote marker,
     # a list marker, or a Unicode digit. isdigit() is a conservative superset
@@ -350,34 +363,23 @@ def _quote_prefix_end(raw: str, count: int) -> int | None:
     return pos
 
 
-def _fence_indent(raw: str, quote_end: int, prefix_end: int) -> int:
-    """List indent in columns. A quote marker uses just one column of a following tab."""
-    quote = raw[:quote_end]
-    if quote.endswith("\t"):
-        quote = quote[:-1] + " "
-    return len(raw[:prefix_end].expandtabs(4)) - len(quote.expandtabs(4))
-
-
 def _fence_inner_start(raw: str, fence: tuple) -> int | None:
     """Content start of a row inside an open fence whose containers are known.
 
     The row keeps the fence's quotes and, for a fence in a list item, the
     item's indent (blank rows always stay). Returns None when the row leaves
-    those containers. Test list membership in columns, but strip the original
-    character count so closing markers keep their previous interpretation.
+    those containers. analyze_markdown passes rows with their tabs expanded,
+    so the indent is counted in spaces.
     """
-    mark, length, quotes, (chars, columns), _, _ = fence
+    quotes, indent = fence[2], fence[3]
     pos = _quote_prefix_end(raw, quotes)
     if pos is None:
         return None
     rest = raw[pos:]
-    lead = len(rest) - len(rest.lstrip(' \t'))
-    if lead < columns and lead < len(rest):
-        if rest[lead] == mark and _closes_fence(rest[lead:], mark, length):
-            return pos + chars if lead >= chars else None
-        if _fence_indent(raw, pos, pos + lead) < columns:
-            return None
-    return pos + min(chars, lead)
+    lead = len(rest) - len(rest.lstrip(' '))
+    if lead < indent and lead < len(rest):
+        return None
+    return pos + min(indent, lead)
 
 
 def _closes_fence(content: str, mark: str, length: int) -> bool:
@@ -606,13 +608,25 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
     active_list_indent = 0
     shaped_rows: dict[str, list[int]] | None = None
     raw_rows = _physical_lines(text)
+    # 3.6.0: the block structure is read on rows whose tabs are expanded to
+    # 4-column tab stops, as CommonMark reads them, so a row with tabs is read
+    # like the same row written with spaces (issue #104). Each line still
+    # reports its own characters: content and content_start start at the
+    # first character past the containers (a tab that crosses the edge of the
+    # containers belongs to them). content_column is the column of that edge
+    # on the expanded row (equal to content_start - start on a row without
+    # tabs), for readers that compare indents or read the expanded content.
+    expanded_rows = raw_rows if '\t' not in text else [
+        (start, raw.expandtabs(4) if '\t' in raw else raw, ending) for start, raw, ending in raw_rows]
+    block_contents: list[str] = []
     fm_end = 0
     if skip_frontmatter and raw_rows and raw_rows[0][1].strip() == '---':
         for index in range(1, len(raw_rows)):
             if raw_rows[index][1].strip() == '---':
                 fm_end = index + 1
                 break
-    for index, (start, raw, ending) in enumerate(raw_rows):
+    for index, (start, raw, ending) in enumerate(expanded_rows):
+        original = raw_rows[index][1]
         inner = None
         if fence is not None and fence[3] is not None:
             # Inside a fence, look for the fence's own containers before any
@@ -628,14 +642,13 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 # fence less indented than the item); otherwise the code ends here.
                 if fence[5] is None or fence[5] < index:
                     if shaped_rows is None:
-                        shaped_rows = _fence_rows(raw_rows)
-                    fence = fence[:5] + (_fence_closer_row(raw_rows, shaped_rows, index, fence),)
+                        shaped_rows = _fence_rows(expanded_rows)
+                    fence = fence[:5] + (_fence_closer_row(expanded_rows, shaped_rows, index, fence),)
                 if fence[5] < 0:
                     fence = None
         if inner is not None:
             assert fence is not None
             prefix, depth, list_item = inner, fence[2], fence[4]
-            own_marker = False
         else:
             prefix, depth, list_item = _containers(raw)
             quote_prefix, quote_depth, _ = _containers(raw, allow_list=False)
@@ -645,9 +658,6 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                     or (current is not None and current['kind'] in ('paragraph', 'quote', 'list')
                         and _SETEXT.match(quote_content))):
                 prefix, depth, list_item = quote_prefix, quote_depth, False
-            # A row with its own list marker; a row below that only continues
-            # the item (the two branches after this one) has none.
-            own_marker = list_item
             if list_item:
                 active_list_indent = prefix
             elif active_list_indent and depth and prefix >= active_list_indent:
@@ -660,12 +670,14 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 elif depth == 0:
                     active_list_indent = 0
         content = raw[prefix:]
+        block_contents.append(content)
+        cut = prefix if original is raw else _char_at_column(original, prefix)
         stripped = content.strip(' \t')
-        info: MarkdownLine = {'line': index + 1, 'raw': raw, 'start': start, 'ending': ending,
-                'content_start': start + prefix, 'content': content,
+        info: MarkdownLine = {'line': index + 1, 'raw': original, 'start': start, 'ending': ending,
+                'content_start': start + cut, 'content': original[cut:], 'content_column': prefix,
                 'quote_depth': depth, 'list_item': list_item, 'kind': 'paragraph'}
-        if prefix:
-            protected.append((start, start + prefix, 'container_prefix'))
+        if cut:
+            protected.append((start, start + cut, 'container_prefix'))
         if index < fm_end:
             kind = 'frontmatter'
         elif fence is not None and depth < fence[2]:
@@ -685,21 +697,16 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             marker = _FENCE_OPEN.match(content)
             if marker and not (marker.group(1)[0] == '`' and '`' in marker.group(2)):
                 kind = 'code'
-                # (mark, length, quotes, (indent chars, columns) or None, list item, closer row).
+                # (mark, length, quotes, item indent or None, list item, closer row).
                 # None keeps the older row handling for a fence whose containers
                 # are not quotes followed by list items (for example "- > ```").
                 opened = _quote_prefix_end(raw, depth)
                 indent = None
                 if opened is not None and opened <= prefix and (list_item or opened == prefix):
-                    # The depth a row inside the fence needs to stay in the item.
-                    # Tab stops give the item's content column only on a row with
-                    # its own list marker. On a row that continues an item, keep
-                    # 3.5.0's depth in characters (for an unquoted row, prefix is
-                    # the item's indent from its marker row): measured in columns,
-                    # this row's indent can pass the item's column. Rows inside the
-                    # fence are still measured in columns (_fence_inner_start).
-                    columns = _fence_indent(raw, opened, prefix) if own_marker else prefix - opened
-                    indent = (prefix - opened, columns) if list_item else (0, 0)
+                    # The depth a row inside the fence needs to stay in the item
+                    # (for an unquoted row that continues an item, prefix is the
+                    # item's indent from its marker row).
+                    indent = prefix - opened if list_item else 0
                 fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None)
             elif _columns(content) >= 4 and (current is None or current['kind'] == 'code'):
                 kind = 'code'
@@ -715,7 +722,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 kind = 'thematic_break'
             elif (current is not None and current['kind'] in ('paragraph', 'quote', 'list')
                   and current['lines'] and '|' in content
-                  and len(_table_cells(content)) == len(_table_cells(current['lines'][-1]['content']))
+                  and len(_table_cells(content)) == len(_table_cells(block_contents[current['lines'][-1]['line'] - 1]))
                   and all(re.fullmatch(r'[ \t]*:?-+:?[ \t]*', cell) for cell in _table_cells(content))):
                 if current['lines']:
                     header = current['lines'].pop()
@@ -759,7 +766,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             current = None
             continue
         if kind in ('code', 'frontmatter', 'html_block', 'reference_definition'):
-            protected.append((start, start + len(raw) + len(ending), kind))
+            protected.append((start, start + len(original) + len(ending), kind))
         continue_block = (current is not None and current['kind'] == kind
                           and kind not in ('heading', 'table', 'list'))
         if continue_block and kind == 'quote' and current is not None and current['lines'][0]['quote_depth'] != depth:
@@ -782,7 +789,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
         rows = block['lines']
         offset = 0
         if block['kind'] in ('paragraph', 'list', 'quote', 'heading'):
-            contents = [row['content'] for row in rows]
+            contents = [block_contents[row['line'] - 1] for row in rows]
             while offset < len(rows):
                 end = reference_definition_end(contents, offset)
                 if end is None:

@@ -93,9 +93,10 @@ class FenceOnMarkerRowTests(unittest.TestCase):
         self.assertEqual(fail, 0)
 
     def test_tab_after_the_marker_needs_four_columns(self):
-        # 記号のすぐあとのタブで、続きの行に4列の字下げが要る。2列の行は項目を抜けた本文（3.5.0 はコードと読んでいた）
+        # 記号のすぐあとのタブで、続きの行に4列の字下げが要る。2列の行は項目を抜けた段落（3.5.0 はコードと、3.5.1 は項目の本文と
+        # 読んでいた。3.6.0 から、空白で書いた「-   ```」と同じく段落と読む）
         text = "-\t```\n  " + SENTENCE + "\n"
-        self.assertEqual(kinds(text)[:2], ["code", "list"])
+        self.assertEqual(kinds(text)[:2], ["code", "paragraph"])
         self.assertEqual(metaphor_lines(text), [2])
         old = "-\t```\n  " + DEADLINE + "\n"
         found, fail = risks(old, old.replace("3日", "5日"))
