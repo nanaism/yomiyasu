@@ -37,12 +37,12 @@ def kinds(result):
 
 def requested(text):
     """text で、打ち消しや禁止を伏せたあとに頼む形のまま残る動作の語（問いの形の依頼の言い直しで、頼む語に数える語）。"""
-    unnegated = yomiyasu_diff._request_unnegated(text, "")
+    unnegated = yomiyasu_diff._request_unnegated(text)
     return yomiyasu_diff._request_requested_words(unnegated, chains=yomiyasu_diff._request_chain_test(unnegated))
 
 
 def prohibited_words(text):
-    return [word for _start, _end, word, _unshared, _teha in yomiyasu_diff._request_prohibit_spans(text, "")]
+    return [word for _start, _end, word in yomiyasu_diff._request_prohibit_spans(text)]
 
 
 class NegatedRequestFormTest(unittest.TestCase):
@@ -77,7 +77,9 @@ class NegatedRequestFormTest(unittest.TestCase):
         ("ご確認いただかないと進められないので、書類を送っていただけますか。", "確認はせずに、書類を送ってください。"),
         ("ご確認いただかなきゃいけない書類を送っていただけますか。", "書類は確認せずに送ってください。"),
         ("ご確認いただかなくちゃいけない書類を送っていただけますか。", "書類は確認せずに送ってください。"),
-        # 禁止した動作を同じ語で打ち消した言い直し（3.6.1 から候補を出さない）は、そのまま
+    )
+    # 3.6.0 と同じく出す: 禁止した動作を同じ語で打ち消した言い直し（3.6.1 は 3.6.0 が出す候補を外さない）
+    KEPT_FROM_V360 = (
         ("削除してはいけないので、残していただけますか。", "削除せずに残してください。"),
     )
 
@@ -90,6 +92,12 @@ class NegatedRequestFormTest(unittest.TestCase):
         for before, after in self.NOT_FOUND:
             with self.subTest(before=before, after=after):
                 self.assertNotIn(QUESTION, kinds(run(before, after)))
+
+    def test_kept_from_v360(self):
+        """3.6.0 が出す組は、意味が同じでも 3.6.1 も出す。"""
+        for before, after in self.KEPT_FROM_V360:
+            with self.subTest(before=before, after=after):
+                self.assertIn(QUESTION, kinds(run(before, after)))
 
     def test_only_words_in_request_forms_are_counted(self):
         """頼む動作の語に数えるのは、依頼の語が頼む形のまま続く語だけ。頼む形を打ち消した言い方と、打ち消しを重ねて頼む言い方の

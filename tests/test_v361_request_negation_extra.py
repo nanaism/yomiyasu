@@ -102,13 +102,15 @@ class NegatedRequestExtraTest(unittest.TestCase):
         ("ファイルをアップロードしていただけますか。", "ファイルは再アップロードせずに、新しくアップロードしてください。"),
         ("ファイルをダウンロードしていただけますか。", "ファイルはアップロードせずに、ダウンロードしてください。"),
         ("データをバックアップしていただけますか。", "データをバックアップしてください。"),
-        # 禁止の問いの依頼と、同じ動作を打ち消した依頼（片仮名の語）
-        ("マージしないでいただけますか。", "マージせずに待ってください。"),
         # 「〜なしで」の語が、もう片方の文で動作として使われていない（ない物を確かめる依頼、分けた複合語）
         ("問題が出ないか確認していただけますか。", "問題なしで動くよう確認してください。"),
         ("遅延が起きないか確認していただけますか。", "遅延なしで動くよう確認してください。"),
         ("エラーが出ないか確認していただけますか。", "エラーなしで動くよう確認してください。"),
         ("追加料金なしで対応していただけますか。", "追加の料金なしで対応してください。"),
+    )
+    # 3.6.0 と同じく出す: 禁止の問いの依頼と、同じ動作を打ち消した依頼（片仮名の語）
+    KEPT_FROM_V360 = (
+        ("マージしないでいただけますか。", "マージせずに待ってください。"),
     )
 
     def test_found(self):
@@ -124,6 +126,14 @@ class NegatedRequestExtraTest(unittest.TestCase):
                 result = run(before, after)
                 self.assertEqual(result["meaning_risks"], [])
                 self.assertEqual(result["fail_on_meaning_risk_count"], 0)
+
+    def test_kept_from_v360(self):
+        """3.6.0 が出す組は、意味が同じでも 3.6.1 も出す（3.6.1 は 3.6.0 が出す候補を外さない）。"""
+        for before, after in self.KEPT_FROM_V360:
+            with self.subTest(before=before, after=after):
+                result = run(before, after)
+                self.assertIn(QUESTION, kinds(result))
+                self.assertGreaterEqual(result["fail_on_meaning_risk_count"], 1)
 
 
 class NegatedRequestExtraTimingTest(unittest.TestCase):
