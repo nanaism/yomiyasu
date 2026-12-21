@@ -344,6 +344,21 @@ def _containers(raw: str, allow_list: bool = True) -> tuple[int, int, bool]:
     return pos, quotes, list_item
 
 
+def _row_containers(raw: str, current: MarkdownBlock | None) -> tuple[int, int, bool]:
+    """_containers for a row of analyze_markdown. Setext and thematic rules
+    precede list-marker recognition, so a row whose rest after its quote
+    markers is a thematic break (or a setext underline below a paragraph)
+    takes no list marker."""
+    prefix, depth, list_item = _containers(raw)
+    quote_prefix, quote_depth, _ = _containers(raw, allow_list=False)
+    quote_content = raw[quote_prefix:]
+    if (_THEMATIC.match(quote_content)
+            or (current is not None and current['kind'] in ('paragraph', 'quote', 'list')
+                and _SETEXT.match(quote_content))):
+        return quote_prefix, quote_depth, False
+    return prefix, depth, list_item
+
+
 def _quote_prefix_end(raw: str, count: int) -> int | None:
     """Position after exactly `count` leading quote markers, or None.
 
@@ -363,6 +378,22 @@ def _quote_prefix_end(raw: str, count: int) -> int | None:
     return pos
 
 
+def _fence_quote_end(raw: str, fence: tuple) -> int | None:
+    """Position after the fence's quotes, or None.
+
+    A fence in a quote that opens past a list item's indent (3.6.1, issue
+    #109) keeps that indent as its outer indent: the row needs that many
+    leading spaces before the quotes.
+    """
+    outer = fence[6]
+    if not outer:
+        return _quote_prefix_end(raw, fence[2])
+    if len(raw) - len(raw.lstrip(' ')) < outer:
+        return None
+    pos = _quote_prefix_end(raw[outer:], fence[2])
+    return None if pos is None else outer + pos
+
+
 def _fence_inner_start(raw: str, fence: tuple) -> int | None:
     """Content start of a row inside an open fence whose containers are known.
 
@@ -371,8 +402,8 @@ def _fence_inner_start(raw: str, fence: tuple) -> int | None:
     those containers. analyze_markdown passes rows with their tabs expanded,
     so the indent is counted in spaces.
     """
-    quotes, indent = fence[2], fence[3]
-    pos = _quote_prefix_end(raw, quotes)
+    indent = fence[3]
+    pos = _fence_quote_end(raw, fence)
     if pos is None:
         return None
     rest = raw[pos:]
@@ -407,7 +438,7 @@ def _fence_closer_row(rows: list[tuple[int, str, str]], shaped: dict[str, list[i
         return -1
     index = marks[at]
     raw = rows[index][1]
-    pos = _quote_prefix_end(raw, fence[2])
+    pos = _fence_quote_end(raw, fence)
     if pos is None or not _closes_fence(raw[pos:].lstrip(' \t'), fence[0], fence[1]):
         return -1
     return index
@@ -606,6 +637,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
     fence = None
     html_until = None
     active_list_indent = 0
+    nested_list_indents: list[int] = []
     shaped_rows: dict[str, list[int]] | None = None
     raw_rows = _physical_lines(text)
     # 3.6.0: the block structure is read on rows whose tabs are expanded to
@@ -628,6 +660,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
     for index, (start, raw, ending) in enumerate(expanded_rows):
         original = raw_rows[index][1]
         inner = None
+        nested_quote_at = 0
         if fence is not None and fence[3] is not None:
             # Inside a fence, look for the fence's own containers before any
             # new marker: a '- ' or '> ' in the code is code. A row that keeps
@@ -635,7 +668,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             # it and is read again as ordinary Markdown. A row whose quotes
             # cannot be matched this way takes the older path below.
             inner = _fence_inner_start(raw, fence)
-            if inner is None and _quote_prefix_end(raw, fence[2]) is not None:
+            if inner is None and _fence_quote_end(raw, fence) is not None:
                 # When this row or the next row with the fence's mark has the
                 # shape of its closing fence (at any indent), the rows up to it
                 # are read as before (code that lost its indent, or a closing
@@ -643,32 +676,41 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 if fence[5] is None or fence[5] < index:
                     if shaped_rows is None:
                         shaped_rows = _fence_rows(expanded_rows)
-                    fence = fence[:5] + (_fence_closer_row(expanded_rows, shaped_rows, index, fence),)
+                    fence = fence[:5] + (_fence_closer_row(expanded_rows, shaped_rows, index, fence),) + fence[6:]
                 if fence[5] < 0:
                     fence = None
         if inner is not None:
             assert fence is not None
             prefix, depth, list_item = inner, fence[2], fence[4]
         else:
-            prefix, depth, list_item = _containers(raw)
-            quote_prefix, quote_depth, _ = _containers(raw, allow_list=False)
-            quote_content = raw[quote_prefix:]
-            # Setext and thematic rules precede list-marker recognition.
-            if (_THEMATIC.match(quote_content)
-                    or (current is not None and current['kind'] in ('paragraph', 'quote', 'list')
-                        and _SETEXT.match(quote_content))):
-                prefix, depth, list_item = quote_prefix, quote_depth, False
+            prefix, depth, list_item = _row_containers(raw, current)
             if list_item:
                 active_list_indent = prefix
+                nested_list_indents = []
             elif active_list_indent and depth and prefix >= active_list_indent:
                 list_item = True
+                nested_list_indents = []
             elif active_list_indent and raw.strip():
                 indent = len(raw) - len(raw.lstrip(' \t'))
                 if depth == 0 and indent >= active_list_indent:
-                    prefix = active_list_indent
+                    # 3.6.1: a quote or list marker can open past the item's
+                    # indent, as at the start of a row (issue #109: "> ```"
+                    # under "- 手順" indented with a tab, 4 columns). A list
+                    # item opened so keeps its content column for the rows
+                    # below that reach it.
+                    while nested_list_indents and indent < nested_list_indents[-1]:
+                        nested_list_indents.pop()
+                    item_indent = nested_list_indents[-1] if nested_list_indents else active_list_indent
+                    nested, depth, nested_item = _row_containers(raw[item_indent:], current)
+                    prefix = item_indent + nested
                     list_item = True
+                    if depth:
+                        nested_quote_at = item_indent
+                    if nested_item and not depth:
+                        nested_list_indents.append(prefix)
                 elif depth == 0:
                     active_list_indent = 0
+                    nested_list_indents = []
         content = raw[prefix:]
         block_contents.append(content)
         cut = prefix if original is raw else _char_at_column(original, prefix)
@@ -697,17 +739,25 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             marker = _FENCE_OPEN.match(content)
             if marker and not (marker.group(1)[0] == '`' and '`' in marker.group(2)):
                 kind = 'code'
-                # (mark, length, quotes, item indent or None, list item, closer row).
-                # None keeps the older row handling for a fence whose containers
-                # are not quotes followed by list items (for example "- > ```").
+                # (mark, length, quotes, item indent or None, list item, closer row,
+                # outer indent). None keeps the older row handling for a fence whose
+                # containers are not quotes followed by list items (for example
+                # "- > ```"). A quote that opens past a list item's indent (3.6.1)
+                # is matched after that indent, the outer indent.
                 opened = _quote_prefix_end(raw, depth)
+                outer = 0
+                if opened is None and nested_quote_at:
+                    nested_end = _quote_prefix_end(raw[nested_quote_at:], depth)
+                    if nested_end is not None:
+                        outer = nested_quote_at
+                        opened = outer + nested_end
                 indent = None
                 if opened is not None and opened <= prefix and (list_item or opened == prefix):
                     # The depth a row inside the fence needs to stay in the item
                     # (for an unquoted row that continues an item, prefix is the
                     # item's indent from its marker row).
                     indent = prefix - opened if list_item else 0
-                fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None)
+                fence = (marker.group(1)[0], len(marker.group(1)), depth, indent, list_item, None, outer)
             elif _columns(content) >= 4 and (current is None or current['kind'] == 'code'):
                 kind = 'code'
             elif not stripped:
