@@ -9,8 +9,8 @@ CommonMark（markdown-it-py）と同じに読んでいた形を違う読み方�
 - 外の字下げのある引用の中の囲みは、その字下げと引用を保たない行で終える。
 - 次の形は 3.6.0 と同じ読み方に戻す: 入れ子の行でリストの記号のすぐあとに引用の記号を置いた行（`- > ```。3.5.0 から限界に
   書いた形）、引用の中の項目のあとの引用のない行、入れ子の記号のあとの HTML、入れ子の引用の中の Setext の下線の形の行。
-- 限界に書いた形（行頭で読んだ入れ子の項目の中の引用の囲みのあとの行、HTML のブロックのあとの空行と字下げのコード、項目の中の
-  引用の、`>` のない続きの行）は、今の動きとして固める。
+- 限界に書いた形（HTML のブロックのあとの空行と字下げのコード、項目の中の引用の、`>` のない続きの行）は、今の動きとして固める。
+  2回目の見直しで直した形は tests/test_v361_nested_review2.py にある。
 
 文はすべて合成の文。
 """
@@ -87,11 +87,13 @@ class NestedMarkerRuleTest(unittest.TestCase):
         self.assertEqual(kinds(text)[4], "list")
 
     def test_five_spaces_after_the_marker(self):
-        """記号のあとに空白が5つ以上あれば、中身の列は記号と空白1つの先（2行目の中身の列は6）。4行目はコード。"""
+        """記号のあとに空白が5つ以上あれば、中身の列は記号と空白1つの先（2行目の中身の列は6）で、その行の残りは字下げのコード。
+        4行目もコード。"""
         text = "- 外\n    -     limit = 10\n\n          limit = 30\n"
         lines = readings(text)
-        self.assertEqual(lines[1], ("list", 0, 6))
+        self.assertEqual(lines[1], ("code", 0, 6))
         self.assertEqual(lines[3][0], "code")
+        self.assertEqual(fail_count(text), 0)
 
 
 class NestedFenceContainerTest(unittest.TestCase):
@@ -144,12 +146,6 @@ class PreviousReadingTest(unittest.TestCase):
 
 class NestedReviewLimitTest(unittest.TestCase):
     """CHANGELOG の 3.6.1 の「限界」と docs/limitations.md に書いた形の今の動き。"""
-
-    def test_row_after_a_quote_fence_in_an_item_read_at_the_start_of_its_row(self):
-        """行頭で読んだ入れ子の項目（空白2つと 1) 詳細）の中の、タブで字下げした引用の囲みのあとの、その項目より浅く4列以上
-        字下げした行は、字下げのコード（CommonMark は外の項目の段落。3.6.0 は囲みを読めず、この行を本文と読んでいた）。"""
-        text = "- 手順\n  1) 詳細\n\t  > ~~~\n\t  > code\n\t  > ~~~\n    limit = 10\n"
-        self.assertEqual(kinds(text)[2:6], ["code"] * 4)
 
     def test_indented_code_after_an_html_block_and_a_blank_row(self):
         """HTML のブロックと空行のあとの字下げした行は段落（CommonMark はコード。3.6.0 も同じ）。"""
