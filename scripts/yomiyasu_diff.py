@@ -7136,6 +7136,16 @@ _REQUEST_NEGATED_SAHEN = _lazy_compile(r"(?:[はもを]|など)?(?:せ|し|す|�
 _REQUEST_ABSENT_WORD = _lazy_compile(r"(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]+[ぁ-ゖ]?[がのはも]?な[いくし]"
                                      r"|(?<![ァ-ヴー])[ァ-ヴー]{2,}[ぁ-ゖ]?[がのはも]?な[いくし]"
                                      r"|(?:(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]*|(?<![ァ-ヴー])[ァ-ヴー]{2,})無[しくい]")
+# もう片方の文の、頼む形を打ち消した言い方の語（返信していただかなくても、ご署名いただく必要はありません、印刷してくださらなくても、
+# 返信してくれなくても、コピーしていただくことはありません、印刷していただくには及びません、ご署名いただくまでもありません）
+# （3.6.1）。頼まない動作なので、頼む動作の語に数えない（_request_unnegated）。打ち消しを重ねて頼む言い方（ご確認いただかなければ
+# ならない、ご確認いただかなきゃ、ご確認いただかなくては、ご確認いただかなくちゃ、ご確認いただかないと）と、「くださらない」
+# 「くれない」（送ってくださらないでしょうか）は伏せない
+_REQUEST_NEGATED_REQUEST = _lazy_compile(
+    r"(?:(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]+|(?<![ァ-ヴー])[ァ-ヴー]{2,})[ぁ-ゖ]{0,3}?"
+    r"(?:(?:(?:いただ|頂)か|もらわ)(?:な(?!け|き|くて?は|くちゃ|いと)|ず)|(?:(?:くださ|下さ)ら|くれ)(?:なく(?!て?は|ちゃ)|ず)"
+    r"|(?:(?:いただ|頂)く|もらう|(?:くださ|下さ)る)(?:(?:必要|こと)[はも](?:な|ありませ|ございませ)|には?(?:及|およ)びませ"
+    r"|までも(?:な|ありませ|ございませ)))")
 # 動作として使う片仮名の語（サ変の動詞。コピーして、チェックをお願い）（_request_action_words）
 _REQUEST_KATAKANA_VERB = _lazy_compile(r"(?<![ァ-ヴー])([ァ-ヴー]{2,})(?:をお願い|のほど|を?(?=し(?!か)|す(?!ら|ぎ)|さ(?!え)|せ))")
 # もう片方の文の語と比べる、打ち消した漢字の語の後ろの字数（_request_negates_partner_action）。動作の語は漢字の並びの後ろにある
@@ -7239,11 +7249,16 @@ def _request_prohibit_spans(text: str, other: str) -> list[tuple[int, int, str |
     other にない禁止か) を返す（3.6.1）。禁止した動作の語は、禁止の語の前の平仮名6字（_REQUEST_PROHIBIT_GAP）までを飛ばした漢字の
     並び（後ろの8字まで）か片仮名の並び（発注しないでください の 発注、メールはお控えください の メール、入室はご遠慮ください の
     入室）。「を」（「をし」「をせ」「をす」「をさ」を除く）、「が」「に」「へ」「と」「で」は飛ばさない。見つからなければ None で、
-    始まりは禁止の語の始まり。前の3字ごと other にあるかは、同じ字の並びごとに一度だけ調べる。"""
+    始まりは禁止の語の始まり。「〜なくてはならない」「〜なくてはいけない」（削除しなくてはいけないファイル）は、しなければならない
+    ことを言う形なので、禁止した動作の語を探さずに None にする（3.6.0 と同じく候補を出す側）。前の3字ごと other にあるかは、同じ字の
+    並びごとに一度だけ調べる。"""
     spans = []
     unshared = _request_unshared_test(text, other)
     for match in _REQUEST_PROHIBIT.finditer(text):
         start = position = match.start()
+        if match.group(0)[0] in "てで" and text[max(0, start - 2):start] == "なく":
+            spans.append((start, match.end(), None, unshared(start, match.end())))
+            continue
         while position > 0 and start - position < _REQUEST_PROHIBIT_GAP and "ぁ" <= text[position - 1] <= "ゖ":
             previous = text[position - 1]
             if previous in "がにへとで" or (previous == "を" and text[position:position + 1] not in ("し", "せ", "す", "さ")):
@@ -7333,9 +7348,9 @@ def _request_negates_partner_action(text: str, other: str) -> bool:
     """text が、other で頼む動作の語を打ち消しているか（_REQUEST_NEGATED_ACTION。3.6.1）。other の頼む語（_request_requested_words、
     _request_requested_objects）は、other の打ち消し、禁止の語とその前の禁止した動作の語、「ない」の付いた語を伏せてから
     （_request_unnegated）、依頼の形に続く語だけを取る。条件や理由の節の語（忘れると、迷ったら、確認しますので）、other の打ち消し
-    （変更していないので、送らないでいただけますか）、送り仮名のある名詞（申し込みは）、「〜する前に」「〜するのではなく」の語は
-    数えない。前の3字ごと other にある打ち消し、「まで」「までは」のあとの打ち消し（確認するまでは送信せず）、すぐあとに別の打ち消しが
-    続く「〜なしで」（ヘルメットなしで作業せず）も数えない。打ち消した
+    （変更していないので、送らないでいただけますか）、頼む形を打ち消した言い方の語（返信していただかなくても）、送り仮名のある
+    名詞（申し込みは）、「〜する前に」「〜するのではなく」の語は数えない。前の3字ごと other にある打ち消し、「まで」「までは」の
+    あとの打ち消し（確認するまでは送信せず）、すぐあとに別の打ち消しが続く「〜なしで」（ヘルメットなしで作業せず）も数えない。打ち消した
     語を text の打ち消しの外で動作や頼む節の「を」「で」の語として使う文（メールで送らずに、チャットで送ってください、印鑑なしで
     来ることのないよう、印鑑を持参してください）と、other の語のうち text が打ち消しの外で動作として使う語（郵便で出さずに、窓口で
     提出してください の 提出、一括送信せずに、個別に送ってください の 送）は、頼む動作が残っているので数えない。text の語が打ち
@@ -7417,10 +7432,12 @@ def _request_negation_hits(word: str, after: str, katakana: bool, partners: Abst
 
 def _request_unnegated(text: str, other: str) -> str:
     """text の打ち消し（_REQUEST_NEGATED_ACTION）、禁止の語とその前の禁止した動作の語（_request_prohibit_spans）、「ない」の付いた
-    語（_REQUEST_ABSENT_WORD）を「＃」で伏せた文（3.6.1）。残りの語が、text で打ち消さずに頼む語の候補になる。"""
+    語（_REQUEST_ABSENT_WORD）、頼む形を打ち消した言い方の語（_REQUEST_NEGATED_REQUEST。返信していただかなくても）を「＃」で
+    伏せた文（3.6.1）。残りの語が、text で打ち消さずに頼む語の候補になる。"""
     return _request_mask(text, [(start, end) for start, end, _word, _unshared in _request_prohibit_spans(text, other)]
                          + [match.span() for match in _REQUEST_NEGATED_ACTION.finditer(text)]
-                         + [match.span() for match in _REQUEST_ABSENT_WORD.finditer(text)])
+                         + [match.span() for match in _REQUEST_ABSENT_WORD.finditer(text)]
+                         + [match.span() for match in _REQUEST_NEGATED_REQUEST.finditer(text)])
 
 
 def _request_prohibits_negated(text: str, other: str) -> bool:
