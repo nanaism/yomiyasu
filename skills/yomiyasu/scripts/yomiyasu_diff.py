@@ -7283,9 +7283,10 @@ _REQUEST_MANNER_PREFIX = ("二重", "重複", "無断", "不正", "過剰", "虚
 _REQUEST_NEGATED_OBJECT = _lazy_compile(r"(?:(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]+|(?<![ァ-ヴー])[ァ-ヴー]{2,})を$")
 _REQUEST_HAS_OBJECT = _lazy_compile(r"[一-龥々〆ヵヶァ-ヴー]を")
 _REQUEST_OBJECT_REACH = 20
-# 打ち消しのあとの「だけ」「のみ」と、その前の語を区切る字（_request_same_focus。3.6.1）。前の語は、この字か打ち消しの終わりの
-# 後ろの8字まで（_REQUEST_FOCUS_SPAN）。「だけでなく」「のみならず」は数えない
-_REQUEST_FOCUS = _lazy_compile(r"(?:だけ|のみ)(?!で(?:は)?な|じゃな|なら)")
+# 打ち消しのあとの「だけ」「のみ」と、その前の語を区切る字（_request_focus_test。3.6.1）。前の語は、この字か打ち消しの終わりの
+# 後ろの8字まで（_REQUEST_FOCUS_SPAN）。「だけでなく」「のみならず」は数えない。「いただける」の「だけ」（残していただければ幸い
+# です）、「できるだけ」「出来るだけ」、「だけど」「だけれど」も、何かに限る「だけ」ではないので数えない
+_REQUEST_FOCUS = _lazy_compile(r"(?:(?<!いた)(?<!できる)(?<!出来る)だけ(?!ど|れど)|のみ)(?!で(?:は)?な|じゃな|なら)")
 _REQUEST_FOCUS_STOP = frozenset("、，。・「」『』（）()［］[] 　\t\nはをがでて")
 _REQUEST_FOCUS_SPAN = 8
 # 頼む動作の打ち消しを調べる文のいちばん長い字数（_request_restated。3.6.1）。これより長い文の組は、3.6.0 と同じに言い直しと見る。
@@ -7369,8 +7370,8 @@ def _request_unshared_test(text: str, other: str) -> Callable[[int, int], bool]:
 
 _REQUEST_KANJI_CHAR = _lazy_compile(r"[一-龥々〆ヵヶ]")
 _REQUEST_KATAKANA_CHAR = _lazy_compile(r"[ァ-ヴー]")
-# 2つの動詞をつないだ語の、前の動詞の送り仮名1字（張り合わずに の り、送り返さずに の り）。助詞の字は数えない
-# （_request_narrowed_negation。3.6.1）
+# 打ち消した漢字の動詞のすぐ前の送り仮名1字（張り合わずに の り、送り返さずに の り、早く送らずに の く、見て送らずに の て）。
+# 助詞の字は数えない（_request_narrowed_negation。3.6.1）
 _REQUEST_HIRAGANA_OKURI = _lazy_compile(r"(?![をはがにでともへのやか])[ぁ-ゖ]")
 
 
@@ -7556,11 +7557,12 @@ def _request_negates_partner_action(text: str, other: str) -> bool:
     if not partners and not objects:
         return False
     joined_verbs, joined_partners = "＃".join(verbs), "＃".join(partners)
+    same_focus = _request_focus_test(text, other)
     seen: set[tuple[str, str]] = set()
     for match in found:
         word = match.group(1) or match.group(2)
         after = match.group(0)[len(word):]
-        if _request_narrowed_negation(text, match, word, after, other):
+        if _request_narrowed_negation(text, match, word, after, other, same_focus):
             continue
         if (word, after) in seen:
             continue
@@ -7576,16 +7578,18 @@ def _request_negates_partner_action(text: str, other: str) -> bool:
     return False
 
 
-def _request_narrowed_negation(text: str, match: re.Match[str], word: str, after: str, other: str) -> bool:
+def _request_narrowed_negation(text: str, match: re.Match[str], word: str, after: str, other: str,
+                               same_focus: Callable[[int], bool]) -> bool:
     """打ち消し match（打ち消した語 word、その後ろの打ち消しの形 after）が、other で頼む動作そのものでなく、別のやり方や別の相手
     の打ち消しと読める形か（3.6.1。_request_negates_partner_action。3.6.0 と同じく言い直しと見る側）。(a) 誤ったやり方や余分なやり方
     を言う頭の字で始まる語（_REQUEST_MANNER_PREFIX。二重送信せずに）で、other に同じ語がないもの。(b) させる形の打ち消し（確認
-    させずに）。(c) 2つの動詞をつないだ語の後ろの動詞（張り合わずに の 合）で、つないだ語の字の並びが other にないもの。(d) 打ち
-    消しのあとに、other と同じ字の並びの「〜だけ」「〜のみ」が続くもの（_request_same_focus。新しいファイルは削除せずに、古い
-    ファイルだけを消してください）。(e) 打ち消した語のすぐ前の「を」で受けた語が other になく、other にも「を」で受けた語がある
-    もの（このカードをそっと挿入していただけますか → 力を入れずにそっと差し込んでください）。"""
+    させずに）。(c) 送り仮名1字のすぐあとの漢字の動詞（張り合わずに の 合、早く送らずに の 送、見て送らずに の 送）で、送り仮名の
+    前の漢字から動詞までの字の並びが、そのままでも送り仮名を除いても other にないもの（申し込まずに は お申込み と同じ並びとみる）。
+    (d) 打ち消しのあとに、other と同じ字の並びの「〜だけ」「〜のみ」が続くもの（same_focus。_request_focus_test。新しいファイルは
+    削除せずに、古いファイルだけを消してください）。(e) 打ち消した語のすぐ前の「を」で受けた語が other になく（_request_word_in）、
+    other にも「を」で受けた語があるもの（このカードをそっと挿入していただけますか → 力を入れずにそっと差し込んでください）。"""
     if match.group(1) is None:
-        return _request_same_focus(text, match.end(), other)
+        return same_focus(match.end())
     start = match.start(1)
     if any(word.startswith(prefix) and len(word) > len(prefix) for prefix in _REQUEST_MANNER_PREFIX) and word not in other:
         return True
@@ -7595,45 +7599,59 @@ def _request_narrowed_negation(text: str, match: re.Match[str], word: str, after
         head = start - 2
         while head > 0 and _REQUEST_KANJI_CHAR.match(text, head - 1):
             head -= 1
-        if text[head:match.end(1)] not in other:
+        if text[head:match.end(1)] not in other and text[head:start - 1] + word not in other:
             return True
     object_word = _REQUEST_NEGATED_OBJECT.search(text, max(0, start - _REQUEST_OBJECT_REACH), start)
     if (object_word is not None and not _request_word_in(object_word.group(0)[:-1], other)
             and _REQUEST_HAS_OBJECT.search(other) is not None):
         return True
-    return _request_same_focus(text, match.end(), other)
+    return same_focus(match.end())
 
 
 def _request_word_in(word: str, text: str) -> bool:
-    """漢字か片仮名の語 word が、text の中で、前の字が同じ種類の字でない位置にあるか（3.6.1。_request_narrowed_negation。車 は
-    電車を使って の中にあるとみない）。"""
-    kanji = _REQUEST_KANJI_CHAR.match(word) is not None
+    """漢字か片仮名の語 word が、text の中で、前の字が同じ種類の字でない位置にあるか、同じ種類の字の並びの終わりにあるか（3.6.1。
+    _request_narrowed_negation）。並びの終わりでみるのは2字以上の語だけ（書類 は 申請書類を の中にあるとみ、車 は 電車を使って の
+    中にあるとみない）。"""
+    same_kind = _REQUEST_KANJI_CHAR if _REQUEST_KANJI_CHAR.match(word) else _REQUEST_KATAKANA_CHAR
     position = text.find(word)
     while position >= 0:
         before = text[position - 1:position] if position else ""
-        if not before or not (_REQUEST_KANJI_CHAR.match(before) if kanji else _REQUEST_KATAKANA_CHAR.match(before)):
+        if not before or not same_kind.match(before):
+            return True
+        if len(word) >= 2 and same_kind.match(text, position + len(word)) is None:
             return True
         position = text.find(word, position + 1)
     return False
 
 
-def _request_same_focus(text: str, end: int, other: str) -> bool:
+def _request_focus_test(text: str, other: str) -> Callable[[int], bool]:
     """text の end より後ろに「〜だけ」「〜のみ」があり、その前の語（_REQUEST_FOCUS_STOP の字か end までの、後ろの8字まで）と
-    「だけ」「のみ」の字の並びが other にあるか（3.6.1。_request_narrowed_negation）。"""
-    for focus in _REQUEST_FOCUS.finditer(text, end):
-        at = focus.start()
-        head = at
-        while head > end and at - head < _REQUEST_FOCUS_SPAN and text[head - 1] not in _REQUEST_FOCUS_STOP:
-            head -= 1
-        if head == at:
-            continue
-        phrase = text[head:focus.end()]
-        position = other.find(phrase)
-        while position >= 0:
-            if _REQUEST_FOCUS.match(other, position + len(phrase) - len(focus.group(0))) is not None:
+    「だけ」「のみ」の字の並びが other にあるかを返す関数（3.6.1。_request_narrowed_negation）。text の「だけ」「のみ」は一度だけ
+    探し、同じ字の並びは一度だけ other で探すので、打ち消しと「だけ」をくり返す長い文でも、other を何度も探さない。"""
+    focuses = [(focus.start(), focus.end()) for focus in _REQUEST_FOCUS.finditer(text)]
+    starts = [at for at, _end in focuses]
+    seen: dict[str, bool] = {}
+
+    def shared(phrase: str, length: int) -> bool:
+        if phrase not in seen:
+            seen[phrase] = False
+            position = other.find(phrase)
+            while position >= 0:
+                if _REQUEST_FOCUS.match(other, position + len(phrase) - length) is not None:
+                    seen[phrase] = True
+                    break
+                position = other.find(phrase, position + 1)
+        return seen[phrase]
+
+    def same_focus(end: int) -> bool:
+        for at, focus_end in focuses[bisect_left(starts, end):]:
+            head = at
+            while head > end and at - head < _REQUEST_FOCUS_SPAN and text[head - 1] not in _REQUEST_FOCUS_STOP:
+                head -= 1
+            if head != at and shared(text[head:focus_end], focus_end - at):
                 return True
-            position = other.find(phrase, position + 1)
-    return False
+        return False
+    return same_focus
 
 
 def _request_required_without(text: str, match: re.Match[str], starts: AbstractSet[int]) -> bool:
