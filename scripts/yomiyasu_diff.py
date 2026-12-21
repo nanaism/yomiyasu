@@ -7136,16 +7136,6 @@ _REQUEST_NEGATED_SAHEN = _lazy_compile(r"(?:[はもを]|など)?(?:せ|し|す|�
 _REQUEST_ABSENT_WORD = _lazy_compile(r"(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]+[ぁ-ゖ]?[がのはも]?な[いくし]"
                                      r"|(?<![ァ-ヴー])[ァ-ヴー]{2,}[ぁ-ゖ]?[がのはも]?な[いくし]"
                                      r"|(?:(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]*|(?<![ァ-ヴー])[ァ-ヴー]{2,})無[しくい]")
-# もう片方の文の、頼む形を打ち消した言い方の語（返信していただかなくても、ご署名いただく必要はありません、印刷してくださらなくても、
-# 返信してくれなくても、コピーしていただくことはありません、印刷していただくには及びません、ご署名いただくまでもありません）
-# （3.6.1）。頼まない動作なので、頼む動作の語に数えない（_request_unnegated）。打ち消しを重ねて頼む言い方（ご確認いただかなければ
-# ならない、ご確認いただかなきゃ、ご確認いただかなくては、ご確認いただかなくちゃ、ご確認いただかないと）と、「くださらない」
-# 「くれない」（送ってくださらないでしょうか）は伏せない
-_REQUEST_NEGATED_REQUEST = _lazy_compile(
-    r"(?:(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]+|(?<![ァ-ヴー])[ァ-ヴー]{2,})[ぁ-ゖ]{0,3}?"
-    r"(?:(?:(?:いただ|頂)か|もらわ)(?:な(?!け|き|くて?は|くちゃ|いと)|ず)|(?:(?:くださ|下さ)ら|くれ)(?:なく(?!て?は|ちゃ)|ず)"
-    r"|(?:(?:いただ|頂)く|もらう|(?:くださ|下さ)る)(?:(?:必要|こと)[はも](?:な|ありませ|ございませ)|には?(?:及|およ)びませ"
-    r"|までも(?:な|ありませ|ございませ)))")
 # 動作として使う片仮名の語（サ変の動詞。コピーして、チェックをお願い）（_request_action_words）
 _REQUEST_KATAKANA_VERB = _lazy_compile(r"(?<![ァ-ヴー])([ァ-ヴー]{2,})(?:をお願い|のほど|を?(?=し(?!か)|す(?!ら|ぎ)|さ(?!え)|せ))")
 # もう片方の文の語と比べる、打ち消した漢字の語の後ろの字数（_request_negates_partner_action）。動作の語は漢字の並びの後ろにある
@@ -7190,9 +7180,10 @@ _REQUEST_NOT_ACTION = _lazy_compile(
 # ほど」「〜をして」「〜の上、」の語（送付をお願い、変更をして、「ご確認の上、」）、2字以上のサ変の語の「〜し、」（「削除し、」）と、
 # 助詞を挟んで「して」「お願い」が続く形（確認だけして、確認だけお願い、押印までお願い）。条件や理由の節の語（忘れると、迷ったら、確認しますので）、
 # 前の打ち消し（変更していないので、印刷しませんので）、送り仮名のある名詞（申し込みは、前置きは）、「〜する前に」「〜するのでは
-# なく」の語と、て形のあとに別の語が続く語（使って作った資料）は取らない
+# なく」の語と、て形のあとに別の語が続く語（使って作った資料）は取らない。依頼の語の形は見ないので、頼む形を打ち消した言い方の語
+# （返信していただかなくても の 返信）も取る。頼む形のままかは _request_positive_from で見る
 _REQUEST_REQUESTED_OKURI = r"(?:(?![のがはもをにへとやでか])[ぁ-ゖ]|[やかが](?=[ぁ-ゖ]))"
-_REQUEST_REQUESTED_AFTER_TE = r"(?=いただ|頂|くださ|下さ|くれ|もらえ|もらい|ほしい|欲しい|おい|み[てた]|[、，]|から)"
+_REQUEST_REQUESTED_AFTER_TE = r"(?=いただ|頂|くださ|下さ|くれ|もら|ほし|欲し|おい|み[てた]|[、，]|から)"
 _REQUEST_REQUESTED_VERB = _lazy_compile(
     r"(?<![一-龥々〆ヵヶ])([一-龥々〆ヵヶ]+)"
     r"(?:" + _REQUEST_REQUESTED_OKURI + r"{1,2}?[てで]" + _REQUEST_REQUESTED_AFTER_TE
@@ -7205,9 +7196,73 @@ _REQUEST_REQUESTED_KATAKANA = _lazy_compile(
     r"(?<![ァ-ヴー])([ァ-ヴー]{2,})(?:をお願い|のほど|を?(?=して|しておい|し[、，]|させて|されて)"
     r"|(?=いただ|頂|くださ|下さ|願[いえ])|(?:は|も|だけ|のみ|まで)(?=して|しておい|お願い))")
 # 「を」「で」で受けた語（_REQUEST_OBJECT_WORD）のあと、読点か句点までの30字のうちに依頼の形があるか（_request_requested_objects。
-# メールを送っていただけますか、ファイルを添付して、）。「ファイルを開くと、」の語は取らない
-_REQUEST_REQUESTED_CLAUSE = _lazy_compile(r"[^、，。！？!?\n]{0,30}?(?:[てで](?:いただ|頂|くださ|下さ|くれ|もらえ|もらい|ほしい|欲しい|おい)"
-                                          r"|いただ|頂|くださ|下さ|お願い|願[いえ]|て(?=[、，]))")
+# メールを送っていただけますか、ファイルを添付して、）。「ファイルを開くと、」の語は取らない。te_aux と aux は、最初に見つかった
+# 依頼の語の始まり
+_REQUEST_REQUESTED_CLAUSE = _lazy_compile(r"[^、，。！？!?\n]{0,30}?(?:[てで](?P<te_aux>いただ|頂|くださ|下さ|くれ|もら|ほし|欲し|おい)"
+                                          r"|(?P<aux>いただ|頂|くださ|下さ|お願い|願[いえ])|て(?=[、，]))")
+# 頼む語（_request_requested_words、_request_requested_objects）のあとの依頼の語が、頼む形の終わりか（_request_positive_from。
+# 3.6.1）。「いただけますか」「いただけません？」「いただけないでしょうか」「いただけます。」「いただきたい」「いただきますよう」
+# 「いただくよう」「いただいてもよろしい」「ください」「くださるよう」「くださらないでしょうか」「くれますか」「くれる？」
+# 「くれないか」「もらえますか」「もらえるよう」「もらいたい」「もらうよう」「ほしい」と、「しておいて」「してみて」のあとの
+# こうした形。「いただければ」「くださると」「くれると」「もらえたら」のような条件の形は、すぐあとに「幸い」「助かる」「ありがたい」
+# 「嬉しい」「と思います」「と存じます」が続くときだけ数える（ご確認いただければ幸いです。ご確認いただければわかりますが、 は
+# 数えない）。「いただきたい」「もらいたい」「ほしい」は、「わけではない」「ものではない」のように続く形を数えない。
+# 頼む形を打ち消した言い方（返信していただかなくても、ご署名いただく必要はありません、印刷してくれる必要はない、印刷して
+# いただきたいわけではありません）と、打ち消しを重ねて頼む言い方（ご確認いただかなければならない、ご確認いただかない限り）、
+# 「ご利用いただけますので」のような、頼む形で終わらない形は当たらない
+_REQUEST_POSITIVE_CLOSER = r"(?=[、，]?(?:大変|とても|非常に|本当に)?(?:幸い|助か|ありがた|有り難|有難|嬉し|うれし|と(?:思|存)))"
+_REQUEST_POSITIVE_FINAL = r"(?=です|ので|んで|のだ|んだ|と(?:思|存)|[。！!？?、，」』）)]|$)"
+_REQUEST_POSITIVE_AUX = (
+    r"(?:おいて|みて)?(?:(?:いただ|頂)(?:け(?:(?:ます|ません|ない)(?:でしょう)?(?:か|[？?])|ます(?=[。！!」』）)]|$)"
+    r"|(?:れば|ると|たら|ましたら|ますと)" + _REQUEST_POSITIVE_CLOSER + r")"
+    r"|き(?:たい" + _REQUEST_POSITIVE_FINAL + r"|たく(?=存じ|お願い|思|[、，])|ます(?:よう|(?=[。！!」』）)]|$))|ましょう)"
+    r"|く(?=よう)|いて(?:も)?(?:よろしい|宜しい|いい|良い|構いません|かまいません|大丈夫))"
+    r"|(?:くださ|下さ)(?:い(?!ませんでした)|る(?=よう)|(?:ると|れば)" + _REQUEST_POSITIVE_CLOSER + r"|らない(?:でしょう)?か)"
+    r"|くれ(?:(?:ます|ません|ない)(?:か|[？?])|る(?:[？?]|か(?=[。？?」』）)]|$)|よう)"
+    r"|(?:ると|たら|れば)" + _REQUEST_POSITIVE_CLOSER + r")"
+    r"|もらえ(?:(?:ます|ません|ない)(?:でしょう)?(?:か|[？?])|る(?:[？?]|か(?=[。？?」』）)]|$)|よう)"
+    r"|(?:ると|たら|れば|ましたら|ますと)" + _REQUEST_POSITIVE_CLOSER + r")"
+    r"|もらい(?:たい" + _REQUEST_POSITIVE_FINAL + r"|ます(?:か|[？?]))|もらう(?=よう)"
+    r"|(?:ほしい|欲しい)" + _REQUEST_POSITIVE_FINAL + r")")
+# 「お願い」の頼む形（お願いできますか、お願いできる？、お願いできれば幸いです、お願いします、お願いいたします、お願いしたい、
+# お願いしてもよろしい、お願い申し上げます、お願いです）と、「願う」の頼む形（ご確認願います、ご確認願えますか）。「お願いする
+# 必要はありません」「お願いしておりません」「お願いしたいわけではありません」「お願いするものではありません」は当たらない
+_REQUEST_POSITIVE_ONEGAI = (
+    r"お願い(?:でき(?:(?:ます|ません|ない)(?:でしょう)?(?:か|[？?])|る(?:[？?]|か(?=[。？?」』）)]|$))"
+    r"|(?:れば|ると|たら|ましたら|ますと)" + _REQUEST_POSITIVE_CLOSER + r")"
+    r"|(?:いた|致)(?:し(?:ます|たい" + _REQUEST_POSITIVE_FINAL + r"|たく(?!な))|せ(?:ます|ません)(?:でしょう)?か)"
+    r"|し(?:ます|たい" + _REQUEST_POSITIVE_FINAL + r"|たく(?!な))"
+    r"|して(?:も)?(?:よろしい|宜しい|いい|良い|構いません|かまいません|大丈夫)|申し上げ|です|(?=[。！!、，」』）)]|$))"
+    r"|(?<!お)願(?:い(?:ます|たい|たく|いたします|申し上げ)|え(?:(?:ます|ません|ない)(?:でしょう)?(?:か|[？?])"
+    r"|(?:れば|ると|たら|ましたら|ますと)" + _REQUEST_POSITIVE_CLOSER + r"))")
+# 依頼の語のあとで、次の動作につなぐ形（ご確認いただき、ご返送ください の いただき、）（_request_positive_from）
+_REQUEST_AUX_CHAIN = _lazy_compile(r"(?:(?:いただ|頂)き|(?:くださ|下さ)り)[、，]")
+_REQUEST_POSITIVE = _lazy_compile(_REQUEST_POSITIVE_AUX + r"|" + _REQUEST_POSITIVE_ONEGAI)
+# 頼む語のすぐあとの、依頼の語までの形（_request_positive_from）。te はて形（送って、確認して、変更をして、確認だけして）、onegai は
+# 「お願い」の前の助詞（確認をお願い、確認だけお願い、確認お願い）、direct は依頼の語の前の送り仮名（お送りいただけますか、ご確認
+# ください、ご確認願います）、chain は次の動作につなぐ形（削除し、 ご確認の上、）、hodo は「〜のほど」
+_REQUEST_FORM_AT = _lazy_compile(
+    r"(?P<te>" + _REQUEST_REQUESTED_OKURI + r"{1,2}?[てで]|て|を(?:して|させて|されて)|(?:は|も|だけ|のみ|まで)して)"
+    r"|(?P<onegai>(?:を|は|も|だけ|のみ|まで)?(?=お願い))"
+    r"|(?P<direct>" + _REQUEST_REQUESTED_OKURI + r"?(?=いただ|頂|くださ|下さ|願[いえ]))"
+    r"|(?P<chain>を?し[、，]|の(?:上|うえ)[、，で]?)"
+    r"|(?P<hodo>のほど)")
+# て形のあとの、次の動作につなぐ形（送って、 確認してから）
+_REQUEST_CHAIN_MARK = _lazy_compile(r"(?:おいて|みて)?(?:[、，]|から[、，]?)")
+# 節の終わり（_request_chain_test）
+_REQUEST_CLAUSE_END = _lazy_compile(r"[、，。！？!?\n]")
+# 次の節につなぐ節の終わり（確認して、 確認してから、 削除し、 ご確認の上、 確認後に、 削除せずに、 削除しないで、）。「ので」
+# （必要はありませんので、）と、「ん」のあとの「で」は、つなぐ形に数えない
+_REQUEST_CHAIN_END = _lazy_compile(r"(?:(?<![のん])[てで](?:おいて|みて)?(?:から)?|し|の(?:上|うえ)|(?:後|前|次第)(?:に|で|は)?"
+                                   r"|ず(?:に)?|ないで)$")
+# _REQUEST_CHAIN_END の形のいちばん長い字数（てみてから の6字）より長い、節の終わりから探す字数。長い節でも、終わりの字だけを探す
+_REQUEST_CHAIN_END_SPAN = 8
+# 「〜てはいけない」「〜てはならない」の禁止（_REQUEST_PROHIBIT）で、禁止した動作の語と禁止の語のあいだに置ける字
+# （_request_prohibit_spans。削除しては の し、送っては の っ、確かめては の かめ、削除をしては の をし、削除などしては の
+# などし）。打ち消し（削除しなくては、削除しないままでは、同意なしでは、報告しないようでは、確認せずじまいでは）と「させ」
+# （参加させては）を挟む形は、しなければならないことか別の人の動作を言うので、禁止した動作の語を探さない
+_REQUEST_PROHIBIT_TEHA_GAP = _lazy_compile(r"(?:[をはも]|など)し|[ぁ-ゖ]{0,2}")
+_REQUEST_PROHIBIT_TEHA_BLOCK = _lazy_compile(r"な(?!ど)|ず|ぬ|まま|させ")
 # 禁止の語の前で、禁止した動作の語を探すときに飛ばす平仮名の字数（_request_prohibit_spans。発注しないでください の し、
 # メールはお控えください の は、送るのはやめてください の るのは、削除することのないようにしてください の することの）。
 # 「を」は「をし」「をせ」「をす」「をさ」のときだけ飛ばし（削除をしないでください）、ほかの「を」と「が」「に」「へ」「と」「で」
@@ -7244,21 +7299,21 @@ def _request_prohibits_unshared(text: str, other: str) -> bool:
     return any(unshared(match.start(), match.end()) for match in _REQUEST_PROHIBIT.finditer(text))
 
 
-def _request_prohibit_spans(text: str, other: str) -> list[tuple[int, int, str | None, bool]]:
+def _request_prohibit_spans(text: str, other: str) -> list[tuple[int, int, str | None, bool, bool]]:
     """text の禁止の語（_REQUEST_PROHIBIT）ごとに、(禁止した動作の語の始まり, 禁止の語の終わり, 禁止した動作の語, 前の3字ごと
-    other にない禁止か) を返す（3.6.1）。禁止した動作の語は、禁止の語の前の平仮名6字（_REQUEST_PROHIBIT_GAP）までを飛ばした漢字の
-    並び（後ろの8字まで）か片仮名の並び（発注しないでください の 発注、メールはお控えください の メール、入室はご遠慮ください の
-    入室）。「を」（「をし」「をせ」「をす」「をさ」を除く）、「が」「に」「へ」「と」「で」は飛ばさない。見つからなければ None で、
-    始まりは禁止の語の始まり。「〜なくてはならない」「〜なくてはいけない」（削除しなくてはいけないファイル）は、しなければならない
-    ことを言う形なので、禁止した動作の語を探さずに None にする（3.6.0 と同じく候補を出す側）。前の3字ごと other にあるかは、同じ字の
-    並びごとに一度だけ調べる。"""
+    other にない禁止か, 「〜てはいけない」「〜てはならない」の禁止か) を返す（3.6.1）。禁止した動作の語は、禁止の語の前の平仮名6字
+    （_REQUEST_PROHIBIT_GAP）までを飛ばした漢字の並び（後ろの8字まで）か片仮名の並び（発注しないでください の 発注、メールはお控え
+    ください の メール、入室はご遠慮ください の 入室）。「を」（「をし」「をせ」「をす」「をさ」を除く）、「が」「に」「へ」「と」
+    「で」は飛ばさない。見つからなければ None で、始まりは禁止の語の始まり。「〜てはいけない」「〜てはならない」は、語とのあいだが
+    送り仮名だけのとき（削除してはいけない、送ってはならない）に語を返し、打ち消しや「させ」を挟むとき（削除しなくてはいけない、
+    削除しないままではいけない、同意なしではいけない、報告しないようではいけない）は、しなければならないことか別の人の動作を言う
+    形なので None にする（_REQUEST_PROHIBIT_TEHA_GAP、_REQUEST_PROHIBIT_TEHA_BLOCK。3.6.0 と同じく候補を出す側）。前の3字ごと
+    other にあるかは、同じ字の並びごとに一度だけ調べる。"""
     spans = []
     unshared = _request_unshared_test(text, other)
     for match in _REQUEST_PROHIBIT.finditer(text):
         start = position = match.start()
-        if match.group(0)[0] in "てで" and text[max(0, start - 2):start] == "なく":
-            spans.append((start, match.end(), None, unshared(start, match.end())))
-            continue
+        teha = match.group(0)[0] in "てで"
         while position > 0 and start - position < _REQUEST_PROHIBIT_GAP and "ぁ" <= text[position - 1] <= "ゖ":
             previous = text[position - 1]
             if previous in "がにへとで" or (previous == "を" and text[position:position + 1] not in ("し", "せ", "す", "さ")):
@@ -7275,7 +7330,11 @@ def _request_prohibit_spans(text: str, other: str) -> list[tuple[int, int, str |
                    and _REQUEST_KANJI_CHAR.fullmatch(text[position - 1])):
                 position -= 1
         word = text[position:end_of_word] or None
-        spans.append((position if word else start, match.end(), word, unshared(match.start(), match.end())))
+        if teha and word is not None:
+            gap = text[end_of_word:start]
+            if _REQUEST_PROHIBIT_TEHA_GAP.fullmatch(gap) is None or _REQUEST_PROHIBIT_TEHA_BLOCK.search(gap):
+                word = None
+        spans.append((position if word else start, match.end(), word, unshared(match.start(), match.end()), teha))
     return spans
 
 
@@ -7323,33 +7382,123 @@ def _request_action_words(text: str) -> set[str]:
                if word.start() not in blocked})
 
 
-def _request_requested_words(text: str, with_after: bool = True) -> set[str]:
+def _request_requested_words(text: str, with_after: bool = True,
+                             chains: Callable[[int], bool] | None = None) -> set[str]:
     """text（打ち消しや禁止を伏せた文）で、頼む形で使う動作の語（_REQUEST_REQUESTED_VERB、_REQUEST_REQUESTED_KATAKANA）と、
     with_after なら動作のあとの時や状態を表す語（_REQUEST_ACTION_AFTER。確認後、提出前、確認次第、確認済み）（3.6.1）。条件や理由の
     節、前の打ち消し、送り仮名のある名詞、「〜する前に」の語は取らない。動作として使わない形（_REQUEST_NOT_ACTION。早くして、
-    全て、）で始まる語は、助詞を挟んで「して」「お願い」が続く形（確認だけお願い、確認までして）のほかは数えない。"""
+    全て、）で始まる語は、助詞を挟んで「して」「お願い」が続く形（確認だけお願い、確認までして）のほかは数えない。chains
+    （_request_chain_test(text)）を渡せば、依頼の語が頼む形のままの語だけを取る（_request_positive_from。返信していただかなくても
+    の 返信、ご確認いただかなければならない の 確認 は取らない）。"""
     blocked = {match.start() for match in _REQUEST_NOT_ACTION.finditer(text)}
     words = {word.group(1) for word in _REQUEST_REQUESTED_VERB.finditer(text)
-             if word.start(1) not in blocked or text.startswith(("は", "も", "だけ", "のみ", "まで"), word.end(1))}
-    words |= {word.group(1) for word in _REQUEST_REQUESTED_KATAKANA.finditer(text)}
+             if (word.start(1) not in blocked or text.startswith(("は", "も", "だけ", "のみ", "まで"), word.end(1)))
+             and (chains is None or _request_positive_from(text, word.end(1), chains))}
+    words |= {word.group(1) for word in _REQUEST_REQUESTED_KATAKANA.finditer(text)
+              if chains is None or _request_positive_from(text, word.end(1), chains)}
     if with_after:
-        words |= {word.group(1) or word.group(2) for word in _REQUEST_ACTION_AFTER.finditer(text) if word.start() not in blocked}
+        words |= {word.group(1) or word.group(2) for word in _REQUEST_ACTION_AFTER.finditer(text)
+                  if word.start() not in blocked and (chains is None or chains(word.end()))}
     return words
 
 
-def _request_requested_objects(text: str) -> set[str]:
+def _request_requested_objects(text: str, chains: Callable[[int], bool] | None = None) -> set[str]:
     """text で「を」「で」で受けた語（_REQUEST_OBJECT_WORD）のうち、読点か句点までに依頼の形（_REQUEST_REQUESTED_CLAUSE）が
-    続く語（メールを送っていただけますか の メール、パスワードを入力してください の パスワード）（3.6.1）。"""
-    return {word.group(1) or word.group(2) for word in _REQUEST_OBJECT_WORD.finditer(text)
-            if _REQUEST_REQUESTED_CLAUSE.match(text, word.end())}
+    続く語（メールを送っていただけますか の メール、パスワードを入力してください の パスワード）（3.6.1）。chains
+    （_request_chain_test(text)）を渡せば、最初に見つかった依頼の語が頼む形のまま（_REQUEST_POSITIVE）か、て形のあとの読点から
+    頼む形の節に続く語だけを取る（メールを送っていただく必要はありません の メール は取らない）。"""
+    words = set()
+    for word in _REQUEST_OBJECT_WORD.finditer(text):
+        clause = _REQUEST_REQUESTED_CLAUSE.match(text, word.end())
+        if clause is None:
+            continue
+        if chains is not None:
+            aux = "te_aux" if clause.group("te_aux") is not None else "aux" if clause.group("aux") is not None else None
+            if aux is None:
+                if not chains(clause.end() + 1):
+                    continue
+            elif _REQUEST_POSITIVE.match(text, clause.start(aux)) is None:
+                aux_chain = _REQUEST_AUX_CHAIN.match(text, clause.start(aux))
+                if aux_chain is None or not chains(aux_chain.end()):
+                    continue
+        words.add(word.group(1) or word.group(2))
+    return words
+
+
+def _request_positive_from(text: str, position: int, chains: Callable[[int], bool]) -> bool:
+    """text の position（頼む語のすぐあと）から続く依頼の語が、頼む形のままか（3.6.1。_request_requested_words）。て形、「お願い」
+    の前の助詞、依頼の語の前の送り仮名（_REQUEST_FORM_AT）のあとに頼む形（_REQUEST_POSITIVE）が続くか、「〜のほど」なら真。
+    て形のあとの読点や「から」と、「〜し、」「〜の上、」「〜いただき、」は、次の動作につなぐ形なので、続く節に頼む形があるときだけ
+    真（chains。送って、確認していただけますか の 送、ご確認いただき、ご返送ください の 確認）。頼む形を打ち消した言い方（返信
+    していただかなくても）と、打ち消しを重ねて頼む言い方（ご確認いただかなければならない）は偽。"""
+    form = _REQUEST_FORM_AT.match(text, position)
+    if form is None:
+        return False
+    kind, end = form.lastgroup, form.end()
+    if kind == "hodo":
+        return True
+    if kind == "chain":
+        return chains(end)
+    if _REQUEST_POSITIVE.match(text, end):
+        return True
+    aux_chain = _REQUEST_AUX_CHAIN.match(text, end)
+    if aux_chain is not None:
+        return chains(aux_chain.end())
+    if kind != "te":
+        return False
+    chain = _REQUEST_CHAIN_MARK.match(text, end)
+    return chain is not None and chains(chain.end())
+
+
+def _request_chain_test(text: str) -> Callable[[int], bool]:
+    """text の位置から節の終わりまでか、次の節につなぐ形（_REQUEST_CHAIN_END）で続く節に、頼む形（_REQUEST_POSITIVE）があるかを
+    返す関数（3.6.1）。つなぐ形で終わらない節（必要はありませんので、 結構ですが、）で止める（送って、確認していただけますか の
+    送 は頼む語にし、印刷して、確認していただく必要はありませんので、保管していただけますか の 印刷 はしない）。位置が読点の
+    ところ（確認後、）なら次の節から見る。節ごとの頼む形の最後の位置と、調べた位置の答えを覚え、つなぐ形かは節の終わりの字
+    （_REQUEST_CHAIN_END_SPAN）だけを探すので、つなぐ形の節が続く長い文や語の多い長い節でも、同じ節を何度も読まない。"""
+    bounds = [match.start() for match in _REQUEST_CLAUSE_END.finditer(text)]
+    last_positive: dict[int, int] = {}
+    seen: dict[int, bool] = {}
+
+    def clause_last_positive(index: int) -> int:
+        if index not in last_positive:
+            start = bounds[index - 1] + 1 if index > 0 else 0
+            end = bounds[index] if index < len(bounds) else len(text)
+            window = min(len(text), end + 12)
+            last, found = -1, _REQUEST_POSITIVE.search(text, start, window)
+            while found is not None and found.start() < end:
+                last, found = found.start(), _REQUEST_POSITIVE.search(text, found.start() + 1, window)
+            last_positive[index] = last
+        return last_positive[index]
+
+    def positive(position: int) -> bool:
+        index, visited, result = bisect_left(bounds, position), [], False
+        while True:
+            if position in seen:
+                result = seen[position]
+                break
+            visited.append(position)
+            if clause_last_positive(index) >= position:
+                result = True
+                break
+            if index >= len(bounds) or text[bounds[index]] not in "、，" or (bounds[index] > position and _REQUEST_CHAIN_END.search(
+                    text, max(position, bounds[index] - _REQUEST_CHAIN_END_SPAN), bounds[index]) is None):
+                break
+            position, index = bounds[index] + 1, index + 1
+        for start in visited:
+            seen[start] = result
+        return result
+    return positive
 
 
 def _request_negates_partner_action(text: str, other: str) -> bool:
     """text が、other で頼む動作の語を打ち消しているか（_REQUEST_NEGATED_ACTION。3.6.1）。other の頼む語（_request_requested_words、
     _request_requested_objects）は、other の打ち消し、禁止の語とその前の禁止した動作の語、「ない」の付いた語を伏せてから
-    （_request_unnegated）、依頼の形に続く語だけを取る。条件や理由の節の語（忘れると、迷ったら、確認しますので）、other の打ち消し
-    （変更していないので、送らないでいただけますか）、頼む形を打ち消した言い方の語（返信していただかなくても）、送り仮名のある
-    名詞（申し込みは）、「〜する前に」「〜するのではなく」の語は数えない。前の3字ごと other にある打ち消し、「まで」「までは」の
+    （_request_unnegated）、依頼の語が頼む形のままの語だけを取る（_request_requested_words、_request_requested_objects の chains）。
+    条件や理由の節の語（忘れると、迷ったら、確認しますので）、other の打ち消し（変更していないので、送らないでいただけますか）、
+    頼む形を打ち消した言い方の語（返信していただかなくても、ご署名いただく必要はありません）、打ち消しを重ねて頼む言い方の語
+    （ご確認いただかなければならない、ご確認いただかない限り）、送り仮名のある名詞（申し込みは）、「〜する前に」「〜するのでは
+    なく」の語は数えない（3.6.0 と同じく言い直しと見る側）。前の3字ごと other にある打ち消し、「まで」「までは」の
     あとの打ち消し（確認するまでは送信せず）、すぐあとに別の打ち消しが続く「〜なしで」（ヘルメットなしで作業せず）も数えない。打ち消した
     語を text の打ち消しの外で動作や頼む節の「を」「で」の語として使う文（メールで送らずに、チャットで送ってください、印鑑なしで
     来ることのないよう、印鑑を持参してください）と、other の語のうち text が打ち消しの外で動作として使う語（郵便で出さずに、窓口で
@@ -7374,9 +7523,10 @@ def _request_negates_partner_action(text: str, other: str) -> bool:
     rest = _REQUEST_NEGATED_ACTION.sub(lambda match: "＃" * len(match.group(0)), text)
     asked = _request_action_words(rest) | _request_requested_objects(rest)
     unnegated = _request_unnegated(other, text)
-    verbs = _request_unasked(_request_requested_words(unnegated, with_after=False), asked)
-    partners = _request_unasked(_request_requested_words(unnegated), asked)
-    objects = _request_requested_objects(unnegated) - asked
+    chains = _request_chain_test(unnegated)
+    verbs = _request_unasked(_request_requested_words(unnegated, with_after=False, chains=chains), asked)
+    partners = _request_unasked(_request_requested_words(unnegated, chains=chains), asked)
+    objects = _request_requested_objects(unnegated, chains) - asked
     if not partners and not objects:
         return False
     seen: set[tuple[str, str]] = set()
@@ -7432,20 +7582,21 @@ def _request_negation_hits(word: str, after: str, katakana: bool, partners: Abst
 
 def _request_unnegated(text: str, other: str) -> str:
     """text の打ち消し（_REQUEST_NEGATED_ACTION）、禁止の語とその前の禁止した動作の語（_request_prohibit_spans）、「ない」の付いた
-    語（_REQUEST_ABSENT_WORD）、頼む形を打ち消した言い方の語（_REQUEST_NEGATED_REQUEST。返信していただかなくても）を「＃」で
-    伏せた文（3.6.1）。残りの語が、text で打ち消さずに頼む語の候補になる。"""
-    return _request_mask(text, [(start, end) for start, end, _word, _unshared in _request_prohibit_spans(text, other)]
+    語（_REQUEST_ABSENT_WORD）を「＃」で伏せた文（3.6.1）。残りの語が、text で打ち消さずに頼む語の候補になる。"""
+    return _request_mask(text, [(start, end) for start, end, _word, _unshared, _teha in _request_prohibit_spans(text, other)]
                          + [match.span() for match in _REQUEST_NEGATED_ACTION.finditer(text)]
-                         + [match.span() for match in _REQUEST_ABSENT_WORD.finditer(text)]
-                         + [match.span() for match in _REQUEST_NEGATED_REQUEST.finditer(text)])
+                         + [match.span() for match in _REQUEST_ABSENT_WORD.finditer(text)])
 
 
 def _request_prohibits_negated(text: str, other: str) -> bool:
     """text の、前の3字ごと other にない禁止の語（_REQUEST_PROHIBIT）のどれもが、禁止した動作の語（_request_prohibit_spans）を
     持ち、other がその語を打ち消しているか（_REQUEST_NEGATED_ACTION。3.6.1）。漢字の語は、片方がもう片方に含まれれば同じ語と
-    みる（送らないでいただけますか と 送付せずに保管してください）。禁止した動作の語が見つからない禁止と、other が打ち消しの外で
-    同じ語を頼む禁止（このメールは転送しないでいただけますか → 社外には転送せずに、社内だけに転送してください）があれば偽
-    （3.6.0 と同じく候補を出す側）。"""
+    みる（送らないでいただけますか と 送付せずに保管してください）。「〜てはいけない」「〜てはならない」の禁止は、other が同じ語を
+    そのまま打ち消しているときだけ数える（削除してはいけない と 削除せずに。承認抜きではいけない と 承認なしで、確認不足では
+    いけない と 確認せずに は数えない）。禁止した動作の語が見つからない禁止と、other が打ち消しの外で同じ語を頼む禁止（この
+    メールは転送しないでいただけますか → 社外には転送せずに、社内だけに転送してください）があれば偽（3.6.0 と同じく候補を出す
+    側）。other の頼む語は依頼の語の形を問わずに取る（_request_requested_words。社内には転送していただかない限り の 転送、
+    コピーは送っていただく必要はないかもしれませんが の 送 も取る）。"""
     negated = {(match.group(1) or match.group(2))[-_REQUEST_ACTION_TAIL:] for match in _REQUEST_NEGATED_ACTION.finditer(other)}
     if not negated:
         return False
@@ -7453,12 +7604,12 @@ def _request_prohibits_negated(text: str, other: str) -> bool:
     requested = _request_requested_words(unnegated) | _request_requested_objects(unnegated)
     joined_requested, joined_negated = "＃".join(requested), "＃".join(negated)
     checked: set[str] = set()
-    for _start, _end, word, unshared in _request_prohibit_spans(text, other):
+    for _start, _end, word, unshared, teha in _request_prohibit_spans(text, other):
         if not unshared or word in checked:
             continue
         if word is None or _request_same_word(word, requested, joined_requested):
             return False
-        if not _request_same_word(word, negated, joined_negated):
+        if not (word in negated if teha else _request_same_word(word, negated, joined_negated)):
             return False
         checked.add(word)
     return True
