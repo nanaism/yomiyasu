@@ -270,6 +270,25 @@ class NestedReviewSecondLimitTest(unittest.TestCase):
         text = "1. 手順です。\n    - 期限です。\n  続きの行です。\n      ```\n      limit = 10\n"
         self.assertEqual(kinds(text)[3:5], ["paragraph", "paragraph"])
 
+    def test_html_block_in_an_item_read_at_the_start_of_its_row(self):
+        """行頭で読んだ項目の中の HTML のブロックは、項目より浅い行でも終えない（3.6.0 も同じ。CommonMark はその行で項目と
+        ブロックを終える）。入れ子の項目の中の HTML のブロックは、その項目を抜ける行の前で終える。"""
+        self.assertEqual(kinds("1. 手順です。\n   <div>\n後の文です。\n")[2], "html_block")
+        self.assertEqual(kinds("- 手順\n    - 期限\n      <div>\n  後の文です。\n")[3], "list")
+
+    def test_wide_marker_at_the_start_of_a_row(self):
+        """行頭で読んだ項目の記号のあとに空白が5つ以上あると、1行目は項目の本文（3.6.0 も同じ。CommonMark は字下げのコード）。
+        入れ子の行の同じ形の項目の1行目は字下げのコード。"""
+        for text in ("   -      コードです。\n", "- 手順\n  -      コードです。\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[text.count("\n") - 1], "list")
+        self.assertEqual(kinds("- 手順\n    -      コードです。\n")[1], "code")
+
+    def test_setext_underline_short_of_the_nested_item(self):
+        """入れ子の項目の中身の列に届かない Setext の下線の形の行は、上の行を見出しにする（3.6.0 も同じ。CommonMark は項目の
+        段落の続き）。"""
+        self.assertEqual(kinds("- 外\n\t- 手順\n\t本文です。\n\t===\n")[1:4], ["heading", "heading", "heading_underline"])
+
 
 class QuoteRowsTimingTest(unittest.TestCase):
     """引用の記号の多い行を読む時間（項目の記号のない行では、引用の記号を読み直さない）。"""
