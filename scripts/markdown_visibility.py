@@ -359,6 +359,32 @@ def _row_containers(raw: str, current: MarkdownBlock | None) -> tuple[int, int, 
     return prefix, depth, list_item
 
 
+def _nested_marker(rest: str) -> tuple[int, int, int | None, bool, bool] | None:
+    """The list marker that opens `rest` (up to three spaces before it), or
+    None when `rest` does not start with one (3.6.1).
+
+    Returns (start, end, number, empty, wide): the marker's position and the
+    position after its characters, the number of an ordered marker (None for
+    a bullet), whether nothing follows the marker on the row, and whether five
+    or more columns of spaces follow it (CommonMark then takes the marker and
+    one space as the item's indent, and the rest of the row as indented
+    code). `rest` has its tabs expanded.
+    """
+    candidate = 0
+    while candidate < len(rest) and candidate < 3 and rest[candidate] == ' ':
+        candidate += 1
+    if candidate < len(rest) and rest[candidate] == '>':
+        return None
+    marker = _CONTAINER_MARKER.match(rest, candidate)
+    if marker is None:
+        return None
+    mark = marker.group(0).rstrip(' \t')
+    end = candidate + len(mark)
+    number = int(mark[:-1]) if len(mark) > 1 else None
+    empty = not rest[end:].strip(' \t')
+    return candidate, end, number, empty, not empty and marker.end() - end >= 5
+
+
 def _quote_prefix_end(raw: str, count: int) -> int | None:
     """Position after exactly `count` leading quote markers, or None.
 
@@ -637,6 +663,9 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
     fence = None
     html_until = None
     active_list_indent = 0
+    active_list_depth = 0
+    # 3.6.1: content columns of list items opened past the active item's
+    # indent, innermost last.
     nested_list_indents: list[int] = []
     shaped_rows: dict[str, list[int]] | None = None
     raw_rows = _physical_lines(text)
@@ -661,6 +690,7 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
         original = raw_rows[index][1]
         inner = None
         nested_quote_at = 0
+        nested_open = False
         if fence is not None and fence[3] is not None:
             # Inside a fence, look for the fence's own containers before any
             # new marker: a '- ' or '> ' in the code is code. A row that keeps
@@ -679,6 +709,11 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                     fence = fence[:5] + (_fence_closer_row(expanded_rows, shaped_rows, index, fence),) + fence[6:]
                 if fence[5] < 0:
                     fence = None
+            elif inner is None and fence[6] and raw.strip():
+                # 3.6.1: a row that keeps neither the outer indent nor the
+                # quotes of a fence opened past a list item's indent leaves the
+                # fence's containers, so the code ends before it.
+                fence = None
         if inner is not None:
             assert fence is not None
             prefix, depth, list_item = inner, fence[2], fence[4]
@@ -686,24 +721,55 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             prefix, depth, list_item = _row_containers(raw, current)
             if list_item:
                 active_list_indent = prefix
+                active_list_depth = depth
                 nested_list_indents = []
             elif active_list_indent and depth and prefix >= active_list_indent:
                 list_item = True
                 nested_list_indents = []
             elif active_list_indent and raw.strip():
                 indent = len(raw) - len(raw.lstrip(' \t'))
-                if depth == 0 and indent >= active_list_indent:
+                if depth == 0 and indent >= active_list_indent and active_list_depth:
+                    # An unquoted row after an item in a quote is read as text
+                    # of the item, as before 3.6.1 (CommonMark reads it as lazy
+                    # paragraph text).
+                    prefix = active_list_indent
+                    list_item = True
+                elif depth == 0 and indent >= active_list_indent:
                     # 3.6.1: a quote or list marker can open past the item's
                     # indent, as at the start of a row (issue #109: "> ```"
                     # under "- 手順" indented with a tab, 4 columns). A list
                     # item opened so keeps its content column for the rows
                     # below that reach it.
+                    left_nested = False
                     while nested_list_indents and indent < nested_list_indents[-1]:
                         nested_list_indents.pop()
+                        left_nested = True
                     item_indent = nested_list_indents[-1] if nested_list_indents else active_list_indent
-                    nested, depth, nested_item = _row_containers(raw[item_indent:], current)
+                    rest = raw[item_indent:]
+                    nested, depth, nested_item = _row_containers(rest, current)
+                    lead = _nested_marker(rest) if nested_item else None
+                    if lead is not None:
+                        _start_at, end_at, number, empty, wide = lead
+                        if depth or (
+                                # CommonMark: an item that interrupts paragraph
+                                # text is not empty and, when ordered, starts
+                                # at 1. A row that leaves a nested item on
+                                # this row goes on in that item's list, so
+                                # it interrupts no paragraph.
+                                current is not None and current['kind'] in ('paragraph', 'list', 'quote')
+                                and (empty or number not in (None, 1))
+                                and not left_nested):
+                            # Text of the item, as before 3.6.1. So is a list
+                            # marker followed by a quote marker ("- > ```",
+                            # whose fence has kept the older reading since
+                            # 3.5.0).
+                            nested, depth, nested_item = 0, 0, False
+                        elif wide:
+                            nested = end_at + 1
+                            depth = 0
                     prefix = item_indent + nested
                     list_item = True
+                    nested_open = nested > 0
                     if depth:
                         nested_quote_at = item_indent
                     if nested_item and not depth:
@@ -764,7 +830,10 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
                 kind = 'blank'
             elif _ATX_HEADING.match(content):
                 kind = 'heading'
-            elif _SETEXT.match(content) and current is not None and current['kind'] in ('paragraph', 'quote', 'list'):
+            elif (_SETEXT.match(content) and current is not None and current['kind'] in ('paragraph', 'quote', 'list')
+                  and not nested_quote_at):
+                # (3.6.1: a quote read past a list item's indent is not the
+                # underline of the item's text, as before 3.6.1.)
                 current['kind'] = 'heading'
                 for earlier in current['lines']: earlier['kind'] = 'heading'
                 kind = 'heading_underline'
@@ -786,7 +855,9 @@ def analyze_markdown(text: str, skip_frontmatter: bool = True) -> dict:
             elif current is not None and current['kind'] == 'table' and '|' in content:
                 kind = 'table'
             else:
-                html_start = content.lstrip(' \t')
+                # A list or quote marker read past a list item's indent (3.6.1)
+                # opens no HTML block on its row, as before 3.6.1.
+                html_start = '' if nested_open else content.lstrip(' \t')
                 if html_start.startswith('<!--'): html_until = '-->'
                 elif html_start.startswith('<?'): html_until = r'\?>'
                 elif html_start.startswith('<![CDATA['): html_until = r'\]\]>'
