@@ -1,9 +1,10 @@
 """3.6.1: issue #109 の直しで読み方が変わる、空白で字下げした入れ子の形と、限界に書いた形の今の動き。
 
 #109 の直しは、項目の中身の列より先に置いた引用の記号とリストの記号を入れ物の記号と読む。タブを4列ごとのタブ位置まで広げた行と
-同じに読むので（3.6.0）、空白4つか5つで字下げした同じ形の読み方も変わる。CommonMark（markdown-it-py）と同じ読み方になる形と、
-閉じの形の行を閉じと読む決まり（3.5.0。docs/limitations.md）のために CommonMark と違う読み方になる形の両方を、今の動きとして
-固める。
+同じに読むので（3.6.0）、空白4つか5つで字下げした同じ形と、空白2つか3つずつで入れ子にした3段目以降の項目の読み方も変わる。
+CommonMark（markdown-it-py）と同じ読み方になる形と、項目を抜けた行のあとに閉じの形の行があれば、その閉じまでをコードと読む
+決まり（前のバージョンから。docs/limitations.md の「3.5.0 で直した候補と検査」）のために CommonMark と違う読み方になる形の両方を、
+今の動きとして固める。
 文はすべて合成の文。
 """
 from pathlib import Path
@@ -62,6 +63,38 @@ class CommonMarkReadingTest(unittest.TestCase):
         text = "1. 手順\n\n    詳細です。\n\n    - 子項目\n\n        {}\n".format(SENTENCE)
         self.assertEqual(kinds(text)[6], "list")
         self.assertEqual(found_lines(text, "metaphor_verb"), [7])
+
+
+class DeeperLevelsTest(unittest.TestCase):
+    """空白2つか3つずつで入れ子にした3段目以降の項目と、2段目の項目の下の引用（3.6.0 までは記号ごと本文と読んでいた）。"""
+
+    def test_markers_of_deeper_items_are_not_part_of_the_text(self):
+        cases = (
+            "- 方針\n  - 期限\n    - 締切\n      - 担当\n",
+            "1. 方針\n   1. 期限\n      1. 締切\n         1. 担当\n",
+            "* 方針\n  * 期限\n    * 締切\n",
+            "1. 方針\n   - 期限\n     - 締切\n",
+            "- 方針\n    - 期限\n        - 締切\n",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                rows = [row for row in markdown_visibility.analyze_markdown(text)["lines"] if row["kind"] != "blank"]
+                self.assertEqual([row["content"] for row in rows], ["方針", "期限", "締切", "担当"][:len(rows)])
+                self.assertEqual({row["kind"] for row in rows}, {"list"})
+
+    def test_findings_at_the_start_of_a_third_level_item(self):
+        """文の初めを見る指摘は、1段目の項目と同じく3段目の項目にも出る。"""
+        self.assertEqual(found_lines("- 重要なのは、速度です。\n", "meta_filler"), [1])
+        self.assertEqual(found_lines("- 方針\n  - 期限\n    - 重要なのは、速度です。\n", "meta_filler"), [3])
+
+    def test_quote_under_a_second_level_item(self):
+        """2段目の項目の下の `>` は引用。引用の中の文には、行頭の引用と同じく、引用の外の文にだけ出す指摘（pause_comma）が出ない。"""
+        sentence = "この機能は、ログを集めます。"
+        quoted = "- 方針\n  - 期限\n    > {}\n".format(sentence)
+        self.assertEqual(readings(quoted)[2], ("list", True, 1))
+        self.assertEqual(found_lines(quoted, "pause_comma"), [])
+        self.assertEqual(found_lines("> {}\n".format(sentence), "pause_comma"), [])
+        self.assertEqual(found_lines("- 方針\n  - 期限\n    - {}\n".format(sentence), "pause_comma"), [3])
 
 
 class ClosingShapedRowLimitTest(unittest.TestCase):
