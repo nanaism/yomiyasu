@@ -7089,32 +7089,125 @@ _REQUEST_QUESTION = _lazy_compile(r"(?:(?:いただけ|頂け|もらえ|くれ)(
 # ください、やめて。問いの形の依頼をこの形に変えた組（お送りいただけますか → 送らないでください、車でお越しいただけますか →
 # 車でのお越しを控え、電車をご利用ください）は、頼む内容が逆になったので外さない。字の並びで見るので、予定の意味の「本番を
 # 控え、」と書き留める意味の「番号を控えてください」も禁止に読む（v3.1.0 と同じく候補を出す側）。「ご遠慮なく」「ご遠慮
-# なさらず」「遠慮せず」「遠慮しないで」「ご遠慮なさらないで」と、名詞の「控え」（控え室、控えの選手、控えめ）、「本番を
-# 控えた今」「発表を控えた皆さん」の、予定の意味の「控えた」は数えない。「控えたうえで」「控えたほうがよい」「控えた状態で」
-# 「控えたい方」「ご遠慮なさって」「お控えの上」は数える
+# なさらず」「遠慮せず」「遠慮しないで」「ご遠慮なさらないで」「遠慮することなく」（3.6.1）と、名詞の「控え」（控え室、
+# 控えの選手、控えめ）、「本番を控えた今」「発表を控えた皆さん」の、予定の意味の「控えた」は数えない。「控えたうえで」
+# 「控えたほうがよい」「控えた状態で」「控えたい方」「ご遠慮なさって」「お控えの上」は数える
 _REQUEST_PROHIBIT = _lazy_compile(
-    r"(?<!遠慮し)(?<!遠慮なさら)ないで(?:くださ|下さ|ほしい|欲しい|いただ|頂|もら)|ご?遠慮(?!なく|なさら|なし|せず|しな)"
+    r"(?<!遠慮し)(?<!遠慮なさら)ないで(?:くださ|下さ|ほしい|欲しい|いただ|頂|もら)"
+    r"|ご?遠慮(?!なく|なさら|なし|せず|しな|することなく)"
     r"|(?:を|は|も)控え(?![めの室]|た(?:今|現在|時期|段階|この|皆|みな|方々|人|選手))|控えた(?:うえ|上で|ほう|方が)"
     r"|控え(?:て(?:くださ|下さ|いただ|頂|ほしい|欲しい|もら)|くださ|下さ|いただ|頂|願|るよう|ましょう|のほど|をお願い|ますよう"
     r"|るべき|ることを|の(?:上|うえ))"
     r"|ないよう(?:に)?[、，]?(?:くれぐれも|十分に?|充分に?)?(?:お願い|ご協力|協力|ご配慮|配慮|ご注意|注意|ご留意|留意"
     r"|お気を(?:付|つ)け|気を(?:付|つ)け|して(?:くださ|下さ|いただ|頂|ほしい|欲しい|もら)|くださ|下さ|願|いただ|頂)"
     r"|(?:て|で)は(?:いけ|なら|なり)|禁止(?!事項)|おやめ|やめて")
+# 問いの形の依頼の言い直し（_request_restated）で、頼む内容を打ち消した依頼に数える、動作の語の打ち消し（3.6.1）。漢字の語の
+# あとの「〜ずに」「〜ず、」、漢字・片仮名の前の「〜ず」、依頼の続かない「〜ないで」（削除しないで残してください）、「〜ないまま」
+# 「〜ないよう」「〜ことなく」「〜なしで」「〜なしに」。語と打ち消しのあいだに「は」「も」「を」「など」を挟む形（削除はせず、
+# 削除などせずに）も取る。字の並びだけで数えると「遠慮せずに」「迷わずに」も取るので、打ち消した語の漢字が、もう片方の文の
+# 漢字の語に含まれるか、その語を含むときだけ数える（_request_negates_partner_action。削除していただけますか → 削除せずに残して
+# ください、送っていただけますか → 送らずに保管してください、送付せずに保管してください）。もう片方の文にない語の打ち消し
+# （遠慮せずに、迷わずに、忘れずに、急がずに、欠かさず、何も変えずに 送ってください）は、頼み方や添えた条件なので数えない
+# （3.2.0 と同じ）。助詞のあとの打ち消し（間違いのないよう、問題がないよう、問題とならないよう）は名詞の打ち消しなので取らない。
+# 「必ず」「先ず」「とりあえず」「相変わらず」と、「問わず」「関わらず」「係わらず」「拘らず」「限らず」「構わず」の「ず」も取らない。
+# 片仮名の動作の語（サ変の動詞）は、「せず」「しないで」「することなく」「されないよう」などの形と「〜なしで」を2つ目の組で取る
+# （アップロードせずに、マージしないで、チェックなしで）
+_REQUEST_NEGATED_ACTION = _lazy_compile(
+    r"(?<![一-龥々〆ヵヶ])([一-龥々〆ヵヶ]+)(?:(?:[はもを]|など)(?:する|し|せ)|が(?=ず)|(?:(?![がのはもをにへと])[ぁ-ゖ]){0,3}?)"
+    r"(?:(?<![必先])(?<!あえ)(?<!相変わら)(?<!問わ)(?<!関わら)(?<!係わら)(?<!拘わら)(?<!拘ら)(?<!限ら)(?<!構わ)"
+    r"ず(?:に|[、，]|(?=[一-龥々〆ヵヶァ-ヴ]))"
+    r"|ないで(?!くださ|下さ|ほしい|欲しい|いただ|頂|もら)|ないまま|ないよう|ことなく|なし[でに])"
+    r"|(?<![ァ-ヴー])([ァ-ヴー]{2,})(?:(?:[はもを]|など)?(?:する|され|し|せ)"
+    r"(?:ず(?:に|[、，]|(?=[一-龥々〆ヵヶァ-ヴ]))|ないで(?!くださ|下さ|ほしい|欲しい|いただ|頂|もら)|ないまま|ないよう|ことなく)"
+    r"|なし[でに])")
+# もう片方の文の、「ない」「なく」「なし」の付いた語（ご遠慮なく、迷いなく、問題がないか、漏れのない、間違いない、送らない
+# まま）。ない物や打ち消した動作の語なので、頼む動作の語に数えない（_request_negates_partner_action）
+_REQUEST_ABSENT_WORD = _lazy_compile(r"(?<![一-龥々〆ヵヶ])[一-龥々〆ヵヶ]+[ぁ-ゖ]?[がのはも]?な[いくし]"
+                                     r"|(?<![ァ-ヴー])[ァ-ヴー]{2,}[ぁ-ゖ]?[がのはも]?な[いくし]")
+# 片仮名の語と、動作として使う片仮名の語（サ変の動詞。コピーして、チェックをお願い）（_request_negates_partner_action）
+_REQUEST_KATAKANA_WORD = _lazy_compile(r"(?<![ァ-ヴー])[ァ-ヴー]{2,}")
+_REQUEST_KATAKANA_VERB = _lazy_compile(r"(?<![ァ-ヴー])([ァ-ヴー]{2,})(?:をお願い|のほど|を?(?=し(?!か)|す(?!ら|ぎ)|さ(?!え)|せ))")
+# もう片方の文の漢字の語（_request_negates_partner_action）
+_REQUEST_ACTION_WORD = _lazy_compile(r"[一-龥々〆ヵヶ]+")
+# もう片方の文の語と比べる、打ち消した漢字の語の後ろの字数（_request_negates_partner_action）。動作の語は漢字の並びの後ろにある
+# （全部送らずに、データ全削除せずに）。長い漢字の並びのすべての部分を比べて時間がかかるのを防ぐ
+_REQUEST_ACTION_TAIL = 8
+# 動作として使う漢字の語（_request_negates_partner_action）。語のあとに、助詞（の、が、を、で など）でない平仮名が続くもの
+# （送って、ご確認ください、削除し、）と「〜をお願い」「〜のほど」。「増やして」「生かして」の「や」「か」と「上がって」の「が」は
+# 送り仮名として数える。送り仮名1字のあとに漢字が続く名詞（送り先、振り込み先）は数えない
+_REQUEST_VERB_WORD = _lazy_compile(r"(?<![一-龥々〆ヵヶ])([一-龥々〆ヵヶ]+)"
+                                   r"(?:をお願い|のほど|(?=[ぁ-ゖ])(?![のがはもをにへとやでか])(?![ぁ-ゖ][一-龥々〆ヵヶ])"
+                                   r"|[やか](?=[さしすせそ])|が(?=[っらりるれろ]))")
 
 
 def _request_restated(old: str, new: str) -> bool:
     """元の文が問いの形の依頼で、後の文が問いでなく、依頼・決まりの印を持つか（3.2.0）。片方の文だけが頼む内容を打ち消した依頼
-    （_REQUEST_PROHIBIT。もう片方の文に同じ字の並びであるものは数えない。_request_prohibits_unshared）なら偽（送っていただけますか
-    → 送らないでください、送らないでいただけますか → 送ってください）。"""
-    return (_REQUEST_QUESTION.search(old.rstrip()) is not None and not _is_question(new)
-            and "依頼・決まり" in type_marks(new)
-            and _request_prohibits_unshared(new, old) == _request_prohibits_unshared(old, new))
+    （_REQUEST_PROHIBIT と、3.6.1 からはもう片方の文の動作の語の打ち消し。もう片方の文に同じ字の並びであるものは数えない。
+    _request_prohibits_unshared、_request_negates_partner_action）なら偽（送っていただけますか → 送らないでください、送らずに
+    保管してください、送らないでいただけますか → 送ってください）。禁止の語がなく、両方の文がもう片方の文の動作の語を打ち消した組
+    （データは削除せずに、資料を送っていただけますか → 資料は送らずに、データを削除してください）も、頼む動作が入れ替わったので
+    偽（3.6.1）。"""
+    if (_REQUEST_QUESTION.search(old.rstrip()) is None or _is_question(new)
+            or "依頼・決まり" not in type_marks(new)):
+        return False
+    prohibits_new, prohibits_old = _request_prohibits_unshared(new, old), _request_prohibits_unshared(old, new)
+    negates_new, negates_old = _request_negates_partner_action(new, old), _request_negates_partner_action(old, new)
+    if negates_new and negates_old and not (prohibits_new or prohibits_old):
+        return False
+    return (prohibits_new or negates_new) == (prohibits_old or negates_old)
 
 
 def _request_prohibits_unshared(text: str, other: str) -> bool:
     """text の、頼む内容を打ち消した依頼の語（_REQUEST_PROHIBIT）のうち、前の3字ごと other にないものがあるか（3.2.0）。両方の文に
     同じ字の並びである語（受験を控えたお子さまの保護者の方は、〜）は、頼む内容の変化に数えない。"""
     return any(text[max(0, match.start() - 3):match.end()] not in other for match in _REQUEST_PROHIBIT.finditer(text))
+
+
+def _request_negates_partner_action(text: str, other: str) -> bool:
+    """text が、other にある動作の語を打ち消しているか（_REQUEST_NEGATED_ACTION。3.6.1）。打ち消した語の漢字が other の漢字の語に
+    含まれるか、other の漢字の語を含めば数える（削除 と 削除、変更 と 変更点）。1字の語は、other で動作として使う語
+    （_REQUEST_VERB_WORD）に含まれるときだけ数える（送 と 送付して は数え、見 と 見積書を は数えない）。前の3字ごと other にある
+    打ち消し、other でも打ち消している語、other の「ない」の付いた語（_REQUEST_ABSENT_WORD）は数えない（忘れずに送っていただけ
+    ますか → 資料を忘れずに送ってください、問題がないか確認していただけますか → 問題ないよう確認してください）。other の禁止の語
+    （_REQUEST_PROHIBIT）は先に除くので、禁止した動作の語は残る（other の側が禁止として数えるので、text の打ち消しも数えてそろえる。
+    削除しないようにしていただけますか → 削除せずに残してください）。打ち消した語を text の打ち消しの外で動作として使う文（メールで
+    送らずに、チャットで送ってください。_REQUEST_VERB_WORD）は、頼む動作が残っているので数えない。other の語のうち、text が
+    打ち消しの外で動作として頼む語（郵便で出さずに、窓口で提出してください の 提出、一括送信せずに、個別に送ってください の 送）と、
+    text の打ち消しの外にもあって other で動作として使っていない語（保存先のフォルダ、変更履歴）は比べない。片仮名の動作の語は、
+    other に同じ語があるときだけ数える（アップロードしていただけますか → アップロードせずに保管してください）。「〜なしで」「〜なしに」
+    は、other で動作として使う語（_REQUEST_VERB_WORD、_REQUEST_KATAKANA_VERB）と比べたときだけ数える（予約していただけますか →
+    予約なしで使ってください は数え、問題が出ないか確認していただけますか → 問題なしで動くよう確認してください、追加料金なしで →
+    追加の料金なしで は数えない）。"""
+    found = [match for match in _REQUEST_NEGATED_ACTION.finditer(text)
+             if text[max(0, match.start() - 3):match.end()] not in other]
+    if not found:
+        return False
+    rest = _REQUEST_NEGATED_ACTION.sub(lambda match: "＃" * len(match.group(0)), text)
+    asked = ({word.group(1) for word in _REQUEST_VERB_WORD.finditer(rest)}
+             | {word.group(1) for word in _REQUEST_KATAKANA_VERB.finditer(rest)})
+    masked = _REQUEST_PROHIBIT.sub(lambda match: "＃" * len(match.group(0)), other)
+    masked = _REQUEST_NEGATED_ACTION.sub(lambda match: "＃" * len(match.group(0)), masked)
+    masked = _REQUEST_ABSENT_WORD.sub(lambda match: "＃" * len(match.group(0)), masked)
+    verb_words = ({word.group(1) for word in _REQUEST_VERB_WORD.finditer(masked)}
+                  | {word.group(1) for word in _REQUEST_KATAKANA_VERB.finditer(masked)}) - asked
+    shared = ({word.group(0) for word in _REQUEST_ACTION_WORD.finditer(rest)}
+              | {word.group(0) for word in _REQUEST_KATAKANA_WORD.finditer(rest)}) - verb_words
+    katakana = {word.group(0) for word in _REQUEST_KATAKANA_WORD.finditer(masked)} - asked - shared
+    if any(match.group(2) in (verb_words if match.group(0)[-3:] in ("なしで", "なしに") else katakana)
+           for match in found if match.group(2)):
+        return True
+    actions = {word.group(0) for word in _REQUEST_ACTION_WORD.finditer(masked)} - asked - shared
+    partners = "＃".join(actions)
+    verbs = "＃".join(verb_words)
+    for verb, absent in {(match.group(1), match.group(0)[-3:] in ("なしで", "なしに")) for match in found if match.group(1)}:
+        if verb in asked:
+            continue
+        tail = verb[-_REQUEST_ACTION_TAIL:]
+        words, joined = (verb_words, verbs) if absent or len(tail) == 1 else (actions, partners)
+        if tail in joined or (len(tail) > 1
+                              and any(tail[i:j] in words for i in range(len(tail)) for j in range(i + 1, len(tail) + 1))):
+            return True
+    return False
 
 
 def _request_restated_mark(mark: dict) -> bool:
