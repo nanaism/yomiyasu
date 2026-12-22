@@ -5,19 +5,29 @@
 
 - 入れ子の項目の中の HTML のブロックは、その項目を抜ける行（項目の中身の列より浅い行）の前で終える。HTML のブロックの中の
   空の記号の行はブロックを終えない。
-- 入れ子の行で、リストの記号のすぐあとに引用の記号か HTML を置いた項目は、記号の種類（`-`、`1.`、`10.` など）によらず、
-  その項目の行を 3.6.0 と同じに読む。
+- 入れ子の行で、リストの記号のすぐあとに引用の記号か HTML か別のリストの記号を置いた項目は、記号の種類（`-`、`1.`、`10.`
+  など）によらず、その項目の行を 3.6.0 と同じに読む。
 - 行頭で読んだ項目のうち、段落のすぐあとの空の項目と1以外の番号の項目（CommonMark は段落の続きと読む）と、記号の行が空で
   すぐあとが空行の項目は、その項目の行を 3.6.0 と同じに読む。
 - 記号の行が空の入れ子の項目は、すぐあとの空行で終える。
 - 記号のあとに空白が5つ以上ある入れ子の項目の1行目は、字下げのコード。
-- 入れ子の項目の中の見出しと HTML のブロックのあとでも、4列以上字下げした行は字下げのコード。
+- 入れ子の項目の中の見出しと HTML のブロックのあとでも、4列以上字下げした行は字下げのコード。そのすぐあとで項目を抜ける行も、
+  残る項目から4列以上字下げしていれば字下げのコード（公開の前の確かめで見つかった形）。行頭で読んだ項目を抜けて、それを含む外の
+  項目（同じ行の前の記号の項目を含む）に残る行は、外の項目から数える（区切り線か Setext の下線のあとも同じ）。空行で終わった
+  HTML のブロックのあとの行も同じに読む（ブロックの中かすぐ前の本文に、記号のまま本文と読んだリストの記号の行があるときは、
+  その記号が開きうる項目から数え、そこで始まるコードはその項目から4列以上字下げした行だけに続く）。
+  表のあとの行と、表の行の形で項目を抜けた行の次の行と、項目の中身の列から4列以上先で読んだ HTML の形の行のあとの行は、段落の
+  あとの行と同じに読む。
+- 3.6.0 が項目の本文と読み、3.6.1 が字下げのコードと読む行のすぐあとの HTML のブロックは、その項目を抜ける行の前で終える。
+- 入れ子の項目の記号の行は、3.6.0 も同じ表を読むときだけ表の見出しにする（4回目の見直しで改めた。3.6.0 が項目の本文と
+  読んだ記号の行と次の区切りの形の行は表にせず、すぐあとのタグだけの行も本文と読む）。
 - 入れ子の項目の列に置いた Setext の下線は、その項目の段落の行だけを見出しにする。
 - 番号が ASCII の数字でない記号（全角の数字など）は、入れ子の項目の記号と読まない。
 - 1列目の引用、記号のあとに空白のない引用（`>注意`）、全角の空白だけの行は、入れ子の項目を抜ける。
 - 行頭で読んだ入れ子の項目の中の引用の囲みのあとの、項目より浅い行は本文（CommonMark と同じ）。
-- 入れ子の項目を抜けて、その項目の段落を終える形（囲み、引用、見出し、区切り線、HTML）で始まる行は、残る項目から4列以上
-  字下げしていれば字下げのコード。そうでない行は、段落の続き（遅延の続きの行）として本文と読む。
+- 入れ子の項目を抜けて、その項目の段落を終える形で始まる行のうち、HTML の形の行と、3.6.0 が字下げのコードと読んだ行は、
+  残る項目から4列以上字下げしていれば字下げのコード。ほかの行（囲み、引用、見出し、区切り線の形の行を含む）は、3.6.0 と
+  同じく段落の続き（遅延の続きの行）として本文と読む（4回目の見直しで改めた）。
 - 項目の中身の列より浅い引用の記号（`- 手順` のあとの `> 注意` など。CommonMark はその前で項目を終える）のあとの行は、
   3.6.0 と同じに読む。
 - 入れ子の項目の中の囲みのすぐあとで、行頭で読んだ項目を抜ける行は、その項目を含む外の項目に残るなら本文（CommonMark と
@@ -213,21 +223,206 @@ class LeaveNestedItemTest(unittest.TestCase):
                 self.assertEqual(fail_count(text), 1)
 
     def test_row_that_ends_the_paragraph_of_the_item_it_leaves(self):
-        """入れ子の項目（中身の列は7）を抜けて、外の項目（中身の列は2）から4列字下げした囲み、引用、見出し、HTML の行は
-        字下げのコード。リストの記号と、段落を終えない行は、段落の続き（本文）。"""
+        """入れ子の項目（中身の列は7）を抜けて、外の項目（中身の列は2）から4列字下げした HTML の行は字下げのコード（3.6.0 は
+        HTML のブロック）。囲み、引用、見出しの行と、リストの記号と、段落を終えない行は、3.6.0 と同じく段落の続き（本文。4回目の
+        見直しで、囲み、引用、見出しの行を字下げのコードから戻した）。"""
+        for text in ("- 外\n    1. 詳細です。\n      <div>limit = 10\n",
+                     "- 外の項目です。\n    - 手順です。\n\n        1. 期限です。\n          <div>limit = 10\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], "code")
+                self.assertEqual(fail_count(text), 0)
         for text in ("- 手順\n    1. 設定を開きます。\n      ```\n      limit = 10\n      ```\n",
-                     "- 外\n    1. 詳細です。\n      > limit = 10\n", "- 外\n    1. 詳細です。\n      # limit = 10\n",
-                     "- 外の項目です。\n    - 手順です。\n\n        1. 期限です。\n          <div>limit = 10\n",
                      "- 外\n    1. 詳細\n      続きの行です。\n      ```\n      limit = 10\n      ```\n"):
             with self.subTest(text=text):
-                self.assertEqual(kinds(text)[[row for row in text.split("\n")].index(
-                    next(row for row in text.split("\n") if "limit" in row))], "code")
-                self.assertEqual(fail_count(text), 0)
-        for text in ("- 外\n    1. 詳細です。\n      - limit = 10\n", "- 外\n    1. 詳細です。\n      2. limit = 10\n",
-                     "- 外\n    1. 詳細です。\n      <span>limit = 10</span>\n", "- 外\n    1. 詳細\n      続きの行です。\n      limit = 10\n"):
+                rows = text.split("\n")
+                self.assertEqual(kinds(text)[rows.index(next(row for row in rows if "limit" in row))], "list")
+        for text in ("- 外\n    1. 詳細です。\n      > limit = 10\n", "- 外\n    1. 詳細です。\n      # limit = 10\n",
+                     "- 外\n    1. 詳細です。\n      - limit = 10\n", "- 外\n    1. 詳細です。\n      2. limit = 10\n",
+                     "- 外\n    1. 詳細です。\n      <span>limit = 10</span>\n",
+                     "- 外\n    1. 詳細\n      続きの行です。\n      limit = 10\n"):
             with self.subTest(text=text):
                 self.assertEqual(kinds(text)[-2], "list")
                 self.assertEqual(fail_count(text), 1)
+
+
+class LeaveAfterLeafBlockTest(unittest.TestCase):
+    """入れ子の項目の中の見出しと HTML のブロックのすぐあとで、その項目を抜ける行。"""
+
+    def test_row_four_columns_past_the_item_it_stays_in(self):
+        """残る項目から4列以上字下げした行は、空行の有無によらず字下げのコード（CommonMark と同じ。見出しや HTML のブロックの
+        前に空行がある形は、3.6.0 もコードと読んでいた）。"""
+        for text in ("- 設定\n    1. 画面を開きます。\n       # 見出し\n      limit = 10 にします。\n",
+                     "- 設定\n    1. 画面を開きます。\n\n       # 見出し\n      limit = 10 にします。\n",
+                     "- 設定\n    1. 画面を開きます。\n       <div>a</div>\n\n      limit = 10 にします。\n",
+                     "- 設定\n    1. 画面を開きます。\n\n       <!-- メモ -->\n      limit = 10 にします。\n",
+                     "- 設定\n\t1. 画面を開きます。\n\t   <!-- メモ -->\n      limit = 10 にします。\n",
+                     "10.  手順\n       - 詳細です。\n\n         # 見出し\n    limit = 10 にします。\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], "code")
+                self.assertEqual(fail_count(text), 0)
+
+    def test_rows_read_as_before(self):
+        """残る項目から4列に届かない行、行頭で読んだ項目の中の見出しのあとの行、項目の中身の列から4列以上先で読んだ HTML の
+        形の行のあとの行は、3.6.0 と同じく本文。"""
+        for text in ("- 設定\n    1. 画面を開きます。\n       # 見出し\n     limit = 10 にします。\n",
+                     "- 設定\n\n  # 見出し\n      limit = 10 にします。\n",
+                     "- 外\n    1. 手順\n       100. 詳細です。\n            <!-- メモ -->\n           limit = 10 にします。\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], "list")
+                self.assertEqual(fail_count(text), 1)
+
+    def test_row_after_a_table(self):
+        """表のあとで項目を抜ける行は、段落のあとの行と同じに読む（CommonMark は表を段落と読む）。表の行の形で項目を抜けた行の
+        次の行も、段落の続きの行の次の行と同じに読む。"""
+        head = "- 設定\n    1. 画面を開きます。\n\n       | a | b |\n       |---|---|\n       | 1 | 2 |\n"
+        for row, kind, count in (("      limit = 10 にします。\n", "list", 1), ("      # limit = 10\n", "code", 0),
+                                 ("      | limit | 1 |\n      > 次 limit = 10\n", "code", 0)):
+            with self.subTest(row=row):
+                self.assertEqual(kinds(head + row)[-2], kind)
+                self.assertEqual(fail_count(head + row), count)
+
+    def test_row_that_stays_in_the_item_holding_the_item_at_the_start_of_its_row(self):
+        """行頭で読んだ項目（空白2つと `1) 手順`、または同じ行の2つ目の記号 `- 1. 手順` の `1.`）とその中の入れ子の項目を抜けて、
+        それを含む外の項目に残る行は、外の項目から4列以上字下げしたときだけ字下げのコード（CommonMark と同じ。4列に届かない
+        行は 3.6.0 と同じく本文）。"""
+        for text, kind, count in (("- 外\n  1) 手順\n     - 詳細\n       # 見出し\n    limit = 10 にします。\n", "paragraph", 1),
+                                  ("- 外\n  1.   手順\n         - 詳細です。\n           <div>a</div>\n\n"
+                                   "     limit = 10 にします。\n", "paragraph", 1),
+                                  ("- 1. 手順\n       - 詳細\n         <!-- メモ -->\n"
+                                   "    limit = 10 にします。\n", "paragraph", 1),
+                                  ("- 1. - 手順\n         - 詳細\n           # 見出し\n"
+                                   "      limit = 10 にします。\n", "paragraph", 1),
+                                  ("- 1. 手順\n       - ```\n         code\n         ```\n"
+                                   "    limit = 10 にします。\n", "paragraph", 1),
+                                  ("- 外\n  1.   手順\n         - 詳細です。\n           # 見出し\n"
+                                   "      limit = 10 にします。\n", "code", 0)):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], kind)
+                self.assertEqual(fail_count(text), count)
+
+    def test_rows_after_an_html_block_that_ends_at_a_blank_row(self):
+        """入れ子の項目の中身の列から4列以上先で読んだ HTML の形の行（CommonMark は段落の続き）のブロックが空行で終わったあとの、
+        その項目か残る項目から4列以上字下げした行は、字下げのコード（3.6.0 と CommonMark と同じ）。"""
+        for text in ("- 外\n    - 手順\n\n      本文の段落です。\n          <div>a</div>\n\n          limit = 10 にします。\n",
+                     "- 設定\n    1. 画面を開きます。\n\n       - 詳細です。\n             <div>a</div>\n\n"
+                     "             limit = 10 にします。\n",
+                     "- 設定\n    1. 画面を開きます。\n       本文です。\n           <div>a</div>\n\n           <p>メモ</p>\n"
+                     "      外の文 limit = 10 です。\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], "code")
+                self.assertEqual(fail_count(text), 0)
+        text = ("- 設定\n    1. 画面を開きます。\n           <div>\n\n            <img src=\"a.png\">\n"
+                "       ~~~\n       設定ファイル\n\n"
+                "       上限\n       ~~~\n       limit = 10 にします。\n")
+        self.assertEqual(kinds(text)[4:11], ["code"] * 6 + ["list"])
+        self.assertEqual(fail_count(text), 1)
+
+    def test_rows_after_an_html_block_with_marker_rows_read_as_text(self):
+        """空行で終わった HTML のブロックの中か、そのすぐ前の本文に、記号のまま本文と読んだリストの記号の行（項目から4列に
+        届かないもの）があるときは、空行のあとの行は、その記号が開きうる項目のうち届く一番内側の項目から4列以上字下げしたときだけ
+        字下げのコード（CommonMark はその記号で項目を開き、空行のあとの行をその中で読む）。"""
+        for text, kind, count in (("- 外\n    * 手順です。\n          <div>\n          本文です。\n          </div>\n"
+                                   "        - 詳細です。\n            * 孫の項目です。\n\n                limit = 10 にします。\n",
+                                   "list", 1),
+                                  ("1) 確認\n    - 期限\n        > 手順です。\n        3) 設定\n                </div>\n\n"
+                                   "            3.  limit = 10\n", "list", 1),
+                                  ("- 手順です。\n    + 確認してください。\n\n        - 手順です。\n        -\n            </div>\n\n"
+                                   "              - > limit = 10\n", "code", 0)):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], kind)
+                self.assertEqual(fail_count(text), count)
+
+    def test_code_after_an_html_block_in_an_item_that_a_marker_read_as_text_opens(self):
+        """空行で終わった HTML のブロックのあとで、記号のまま本文と読んだリストの記号が開きうる項目から4列以上字下げした行は
+        字下げのコード（CommonMark と同じ）。そのコードはその項目から4列以上字下げした行だけに続き、届かない行は 3.6.0 と同じく
+        本文（CommonMark はその項目の中の段落か次の項目）。"""
+        head = ("1) 確認\n    - 期限\n        > 手順です。\n        3) 設定\n            1. 詳細\n                <div>\n"
+                "                本文です。\n                </div>\n\n                    # コメント\n")
+        for row, kind, count in (("            2. limit = 10 にします。\n", "list", 1),
+                                 ("                limit = 10 にします。\n", "list", 1),
+                                 ("                    limit = 10\n", "code", 0)):
+            with self.subTest(row=row):
+                self.assertEqual(kinds(head + row)[9:11], ["code", kind])
+                self.assertEqual(fail_count(head + row), count)
+
+    def test_row_after_a_thematic_break_or_an_underline_that_stays_in_the_outer_item(self):
+        """入れ子の項目の中の区切り線か Setext の下線のすぐあとで、行頭で読んだ項目を抜けて外の項目に残る行は、外の項目から
+        4列に届かなければ本文（3.6.0 と CommonMark と同じ）。区切り線が行頭で読んだ項目の中にある形は、3.6.0 と同じく字下げの
+        コード。"""
+        for text, kind, count in (("- 1. 手順\n       - ***\n    > limit = 10\n", "paragraph", 1),
+                                  ("- 1. 手順\n       - 見出し\n         ---\n    - limit = 10\n", "paragraph", 1),
+                                  ("- 外\n  1. 手順\n     - ***\n    > limit = 10\n", "paragraph", 1),
+                                  ("- 1. 手順\n     ***\n    > limit = 10\n", "code", 0)):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], kind)
+                self.assertEqual(fail_count(text), count)
+
+    def test_lone_tag_after_a_table_that_begins_on_the_marker_row_of_a_nested_item(self):
+        """入れ子の項目の記号の行（3.6.0 は項目の本文と読み、次の区切りの形の行と列の数が違う）は表の見出しにせず、すぐあとの
+        タグだけの行も、段落のあとと同じく HTML のブロックを開かない（3.6.0 と同じく本文）。項目の続きの行で始まる表（3.6.0 も
+        表と読んだ）のあとは、3.6.0 と同じく HTML。"""
+        for text, rows, count in (("1. 外\n    - | a | b |\n      |---|---|\n      <span>\n      limit = 10 にします。\n",
+                                   ["list", "list"], 1),
+                                  ("1. 外\n    - | a | b |\n      |---|---|\n      | 1 | 2 |\n    <span>\n"
+                                   "      limit = 10 にします。\n", ["list", "list"], 1),
+                                  ("- 設定\n    1. 画面を開きます。\n       | a | b |\n       |---|---|\n      <span>\n"
+                                   "      limit = 10 にします。\n", ["html_block", "html_block"], 0)):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-3:-1], rows)
+                self.assertEqual(fail_count(text), count)
+
+    def test_row_after_an_html_block_opened_four_or_more_columns_past_a_nested_item(self):
+        """入れ子の項目の中身の列から4列以上先で読んだ HTML の形の行（CommonMark は段落の続き）のすぐあとで項目を抜ける行は、
+        段落のあとの行と同じに読む（CommonMark と同じ。3.6.0 は HTML のブロックをその行で終えず、HTML と読んでいた）。"""
+        for row, kind, count in (("      # limit = 10\n", "code", 0), ("      > limit = 10\n", "code", 0),
+                                 ("      limit = 10 にします。\n", "list", 1)):
+            text = "- 設定\n    1. 画面を開きます。\n           <div>a</div>\n" + row
+            with self.subTest(row=row):
+                self.assertEqual(kinds(text)[-2], kind)
+                self.assertEqual(fail_count(text), count)
+
+    def test_html_block_right_after_a_row_read_as_code_by_3_6_1(self):
+        """3.6.0 が項目の本文と読み、3.6.1 が字下げのコードと読む行のすぐあとの HTML のブロックは、その項目を抜ける行の前で
+        終える（CommonMark と同じ。そのあとの行は 3.6.0 と同じく本文）。"""
+        for text in ("- 手順\n    1. 画面を開きます。\n       <!-- メモ -->\n      画面の右上の「設定」を押します。\n"
+                     "  <img src=\"setting.png\" width=\"400\">\nlimit = 10 にします。\n",
+                     "- 外\n    -     code\n  <img src=\"a.png\">\nlimit = 10 にします。\n",
+                     "- 外\n    - 手順\n      # 見出し\n          code\n  <img src=\"a.png\">\nlimit = 10 にします。\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-3:-1], ["html_block", "paragraph"])
+                self.assertEqual(fail_count(text), 1)
+
+
+class NestedDoubleMarkerTest(unittest.TestCase):
+    """入れ子の行で、リストの記号のすぐあとに別のリストの記号を置いた項目（`1. - 詳細`）。"""
+
+    def test_rows_of_the_item_are_read_as_before(self):
+        """その項目の行は、引用の記号か HTML を置いた項目と同じく、3.6.0 と同じに読む（本文）。"""
+        for text in ("- 外\n    1. - 詳細\n         <!-- メモ -->\n       limit = 10 にします。\n",
+                     "- 外\n    1. - 孫の項目です。\n       # limit = 10\n",
+                     "- 外\n    1. - 孫の項目です。\n       続きです。\n       > limit = 10\n"):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[1], "list")
+                self.assertEqual(kinds(text)[-2], "list")
+                self.assertEqual(fail_count(text), 1)
+
+    def test_held_column(self):
+        self.assertEqual(markdown_visibility._held_column("- 1. 手順"), 2)
+        self.assertEqual(markdown_visibility._held_column("- 1. - 手順"), 5)
+        self.assertEqual(markdown_visibility._held_column("1. - 手順"), 3)
+        self.assertIsNone(markdown_visibility._held_column("- 手順"))
+        self.assertIsNone(markdown_visibility._held_column("手順"))
+
+
+class QuoteShortOfTheItemTest(unittest.TestCase):
+    """項目の中身の列に届かない引用の記号の行（`1. 手順` のあとの1列目の `>`）。"""
+
+    def test_rows_below_are_read_as_before(self):
+        """そのあとの、項目の中身の列から字下げした行は、3.6.0 と同じく項目の本文（入れ子の項目と読まない）。"""
+        text = "1. 手順\n>\n   ===\n    - 詳細 limit = 10\n"
+        self.assertEqual(kinds(text)[3], "list")
+        self.assertEqual(markdown_visibility.analyze_markdown(text)["lines"][3]["content"], " - 詳細 limit = 10")
+        self.assertEqual(fail_count(text), 1)
 
 
 class NestedMarkerNumberTest(unittest.TestCase):
@@ -270,6 +465,14 @@ class NestedReviewSecondLimitTest(unittest.TestCase):
         text = "1. 手順です。\n    - 期限です。\n  続きの行です。\n      ```\n      limit = 10\n"
         self.assertEqual(kinds(text)[3:5], ["paragraph", "paragraph"])
 
+    def test_fence_row_that_leaves_the_item_at_the_start_of_its_row_after_an_html_block(self):
+        """行頭で読んだ2段目の項目の中の入れ子の項目の HTML のブロックのあとで、2段目の項目を抜けて1段目の項目に残る行は、
+        3.6.0 と同じく項目の外の行と読むので、囲みの形の行も本文（CommonMark は1段目の項目の中の囲み。3.6.0 は HTML の
+        ブロックを終えず、HTML と読んでいた）。"""
+        text = "- 詳細\n   - 設定\n       - 確認\n         <div>\n    ~~~\n    limit = 10\n    ~~~\n    後の文です。\n"
+        self.assertEqual(kinds(text)[4:8], ["paragraph"] * 4)
+        self.assertEqual(fail_count(text), 1)
+
     def test_html_block_in_an_item_read_at_the_start_of_its_row(self):
         """行頭で読んだ項目の中の HTML のブロックは、項目より浅い行でも終えない（3.6.0 も同じ。CommonMark はその行で項目と
         ブロックを終える）。入れ子の項目の中の HTML のブロックは、その項目を抜ける行の前で終える。"""
@@ -283,6 +486,25 @@ class NestedReviewSecondLimitTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(kinds(text)[text.count("\n") - 1], "list")
         self.assertEqual(kinds("- 手順\n    -      コードです。\n")[1], "code")
+
+    def test_lazy_row_after_a_blank_row_in_a_nested_item(self):
+        """入れ子の項目の中の空行のあとの段落、リンクの参照の定義、孫の項目のすぐあとで、全部の項目を抜ける行、2段を一度に
+        抜けるリストの記号の行、項目を抜ける行は、段落の続き（3.6.0 と CommonMark は字下げのコード）。"""
+        for text, kind in (("10.  手順\n       - 詳細です。\n\n         本文の段落です。\n    # limit = 10\n", "paragraph"),
+                           ("- 設定\n    1. 画面を開きます。\n\n       - 孫の項目です。\n      - limit = 10 にします。\n", "list"),
+                           ("- 設定\n    1. 画面を開きます。\n\n       [a]: https://example.com\n"
+                            "      limit = 10 にします。\n", "list")):
+            with self.subTest(text=text):
+                self.assertEqual(kinds(text)[-2], kind)
+                self.assertEqual(fail_count(text), 1)
+
+    def test_row_after_an_html_block_with_an_ordered_marker_that_does_not_open_an_item(self):
+        """空行で終わった HTML のブロックのすぐ前の本文に、段落を割り込めない番号（1以外）の記号の行があると、空行のあとの行を
+        その記号の項目から数えるので、本文と読む（3.6.0 と CommonMark は字下げのコード）。"""
+        text = ("- 確認してください。\n    1. 手順です。\n\n        値を変えます。\n        10)  期限は10日です。\n            </div>\n\n"
+                "                - limit = 10\n")
+        self.assertEqual(kinds(text)[-2], "list")
+        self.assertEqual(fail_count(text), 1)
 
     def test_setext_underline_short_of_the_nested_item(self):
         """入れ子の項目の中身の列に届かない Setext の下線の形の行は、上の行を見出しにする（3.6.0 も同じ。CommonMark は項目の
