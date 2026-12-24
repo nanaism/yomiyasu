@@ -4889,9 +4889,21 @@ _SLIDE_MESSAGE = ("スライドの見出しや1行の箇条で、間を作るだ
 # 含むときは、伏せた所のあとから切り出して頭に「…」を付ける（引用の中の読点まで外す候補と読み違えないように）
 _SLIDE_ATX = _lazy_compile(r"^ {0,3}(#{1,6})(?:[ \t]+|$)")
 _SLIDE_HEADING_COMMA = _lazy_compile(r"、|(?<![0-9０-９])，|，(?![0-9０-９]{3}(?![0-9０-９]))")
-# 3.5.0: 見出しの、対になった半角の単引用符。英数字のすぐあとの「'」は語の中のアポストロフィー（It's）なので開きにせず、
-# 英数字のすぐ前の「'」は閉じにしない。
-_SLIDE_SINGLE_QUOTES = _lazy_compile(r"(?<![A-Za-z0-9])'[^'\n]+'(?![A-Za-z0-9])")
+_SLIDE_QUOTED_TERM = r"'(?!\s*[、，]\s*\w)[一-龥々ぁ-んァ-ヴー、，\s]*'"
+_SLIDE_QUOTES_AFTER_POSSESSIVE = _lazy_compile(
+    r"(?<=\w)(?<!'[ぁ-ん])(?P<suffix>'s\b[^'\n]*[、，\s])"
+    rf"(?P<terms>{_SLIDE_QUOTED_TERM}(?:[^'\n]*{_SLIDE_QUOTED_TERM})*)(?![A-Za-z0-9])"
+)
+_SLIDE_QUOTE_LEAD_IN = _lazy_compile(
+    r"'\s*(?:について|(?:を|[はのがにとでもへや](?![ぁ-ん])|から|まで|より|など)[^'、，\n]+)"
+    r"[、，][^'\n]*'$"
+)
+_SLIDE_QUOTED_LIST = _lazy_compile(r"'[^'、，\n]+[、，][^'\n]+'")
+_SLIDE_SINGLE_QUOTES = _lazy_compile(
+    r"(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])"
+    r"|(?:(?<!\w)|(?<=[一-龥々ぁ-んァ-ヴー])(?!'s\b))"
+    r"'(?:[^'\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'(?![A-Za-z0-9])"
+)
 _SLIDE_HEADING_MESSAGE = ("スライドの見出しの読点（当たった言い方: {}）の候補です。カギ括弧や引用符の中と数字の区切りを除き、"
                           "見出しには読点を残しません。並べた語は「・」でつなぎ、条件や逆接、理由を表す語は残して読点だけを外すか、"
                           "語順を変えて短くしてください。依頼で見出しの形が決まっているときと文書の題は直しません。")
@@ -4961,7 +4973,36 @@ def _v240_slide_texts(analysis: dict, line_no: int, heading: bool = False) -> tu
     if "“" in masked or '"' in masked or "‘" in masked:
         masked = _V220_QUOTES.sub(lambda m: " " * len(m.group()), masked)
     if heading and "'" in masked:
-        masked = _SLIDE_SINGLE_QUOTES.sub(lambda m: " " * len(m.group()), masked)
+        words = masked
+        masked = _SLIDE_SINGLE_QUOTES.sub(lambda m: " " * len(m.group()), words)
+        if "'s" in words:
+            chars = list(masked)
+            last_quote = words.rfind("'")
+            for match in _SLIDE_QUOTES_AFTER_POSSESSIVE.finditer(words):
+                if _SLIDE_QUOTE_LEAD_IN.search(match["terms"]):
+                    continue
+                end = match.end()
+                if masked[end - 1] != "'":
+                    if words.find("'", end) != last_quote:
+                        continue
+                    if not masked[end - 1 : last_quote + 1].isspace():
+                        continue
+                    quoted_terms = _SLIDE_SINGLE_QUOTES.findall(match["terms"])
+                    if len(quoted_terms) < 2:
+                        continue
+                    quoted_lists = sum(
+                        1 for term in quoted_terms if _SLIDE_QUOTED_LIST.fullmatch(term)
+                    )
+                    if quoted_lists < 2 and not _SLIDE_QUOTE_LEAD_IN.fullmatch(
+                        words, end - 1, last_quote + 1
+                    ):
+                        continue
+                    chars[end : last_quote + 1] = words[end : last_quote + 1]
+                terms = _SLIDE_SINGLE_QUOTES.sub(
+                    lambda m: " " * len(m.group()), match["terms"]
+                )
+                chars[match.start() : end] = match["suffix"] + terms
+            masked = "".join(chars)
     masked = _V220_IDENTIFIER.sub(lambda m: " " * len(m.group()), masked)
     if len(masked) != len(visible):
         return visible, masked, positions

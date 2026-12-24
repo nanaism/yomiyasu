@@ -143,6 +143,14 @@ class SlideHeadingSingleQuoteTests(unittest.TestCase):
     def slide_lines(self, heading):
         return lines_of("# 発表資料\n\n" + heading + "\n", rule="slide_comma", doc_type="slides")
 
+    def assert_slide_hit(self, heading, hit):
+        result = yomiyasu_lint.lint_text(
+            f"# 発表資料\n\n## {heading}\n", doc_type="slides"
+        )
+        found = [item for item in result["findings"] if item["rule"] == "slide_comma"]
+        self.assertEqual([item["line"] for item in found], [3])
+        self.assertIn(f"当たった言い方: {hit}）", found[0]["message"])
+
     def test_comma_inside_single_quotes_is_not_a_candidate(self):
         self.assertEqual(self.slide_lines("## '甲、乙' の確認"), [])
         self.assertEqual(self.slide_lines("## '甲，乙'の確認"), [])
@@ -154,6 +162,136 @@ class SlideHeadingSingleQuoteTests(unittest.TestCase):
         self.assertEqual(self.slide_lines("## '甲、乙 の確認"), [3])
         self.assertEqual(self.slide_lines("## users' 甲、乙 の確認"), [3])
         self.assertEqual(self.slide_lines("## It's 甲、乙 isn't"), [3])
+
+    def test_apostrophe_inside_single_quotes(self):
+        self.assertEqual(self.slide_lines("## 'It's、ok'を確認"), [])
+        self.assertEqual(self.slide_lines("## 入力'It's、ok'を確認"), [])
+        self.assert_slide_hit(
+            "導関数 θ' を求める、O'Reilly の式 f(θ') を使う", "「導関数 θ' を求める、」"
+        )
+        self.assertEqual(self.slide_lines("## 'It's a user's choice，ok'を確認"), [])
+        self.assert_slide_hit("'It's 甲、乙'、'丙、丁'", "「…、」")
+        self.assert_slide_hit(
+            "田中's、It's ready、'動作確認、OK'を表示", "「田中's、」「It's ready、」"
+        )
+
+    def test_possessive_before_a_quoted_list(self):
+        self.assert_slide_hit("田中's、'甲、乙'について", "「田中's、」")
+        self.assert_slide_hit("田中's，' 甲，乙 'の確認", "「田中's，」")
+        self.assert_slide_hit(
+            "田中's、佐藤's、'甲、乙'について", "「田中's、」「佐藤's、」"
+        )
+
+    def test_multiple_quoted_lists_after_a_possessive(self):
+        self.assert_slide_hit("田中's、'甲、乙'と'丙、丁'について", "「田中's、」")
+        self.assert_slide_hit("田中's、'甲、乙'の次に'丙、丁'を表示", "「田中's、」")
+        self.assert_slide_hit("田中's、'甲、乙'編", "「田中's、」")
+        self.assert_slide_hit("田中's、'はい、いいえ'の確認", "「田中's、」")
+        self.assert_slide_hit("田中's、'とり、もも'の確認", "「田中's、」")
+        self.assert_slide_hit(
+            "田中's、'甲、乙'、'丙、丁'と'戊、己'の確認、追加",
+            "「田中's、」「…、」「…の確認、」",
+        )
+
+    def test_unclosed_quote_after_possessive_and_quoted_lists(self):
+        self.assert_slide_hit(
+            "田中's、'甲、乙'と'丙、丁'の確認、続きは'未、設定",
+            "「田中's、」「…の確認、」「続きは'未、」",
+        )
+        self.assert_slide_hit(
+            "田中's、'甲、乙'と'丙'の確認、続きは'未、設定",
+            "「田中's、」「…と'丙'の確認、」「続きは'未、」",
+        )
+        self.assert_slide_hit(
+            "田中's、'甲'と'丙'の確認、続きは'未、設定",
+            "「田中's、」「'甲'と'丙'の確認、」「続きは'未、」",
+        )
+        self.assert_slide_hit(
+            "田中's、'甲、乙'の次に'丙、丁'を表示、続きは '未設定",
+            "「田中's、」「…を表示、」",
+        )
+        self.assert_slide_hit(
+            "田中's、'甲、乙'、'丙、丁'と'戊、己'を表示、続きは'未、設定",
+            "「田中's、」「…、」「…を表示、」「続きは'未、」",
+        )
+        self.assert_slide_hit(
+            "田中's、'甲、乙'と'丙、丁'の確認、続きは'未、設定'",
+            "「田中's、」「…の確認、」",
+        )
+        self.assert_slide_hit(
+            "例's、'と'甲、乙'と'丙、丁'を表示、続き", "「…を表示、」"
+        )
+        self.assert_slide_hit(
+            "例's、'と'甲、乙'について、次は'未、設定",
+            "「…について、」「次は'未、」",
+        )
+        self.assert_slide_hit(
+            "田中's，'甲，乙'と'丙，丁'について，次は'未，設定",
+            "「田中's，」「…について，」「次は'未，」",
+        )
+
+    def test_literal_s_before_an_unclosed_quote(self):
+        for action, transition in (
+            ("表示", "続きは"),
+            ("表示", "続きも"),
+            ("表示", "すると"),
+            ("クリック", "すると"),
+            ("コピー", "続きは"),
+            ("つかう", "続きも"),
+        ):
+            self.assert_slide_hit(
+                f"例's、'を{action}、{transition}'未設定", f"「…を{action}、」"
+            )
+            self.assert_slide_hit(
+                f"例's、'を{action}、{transition}'未、設定",
+                f"「…を{action}、」「{transition}'未、」",
+            )
+        self.assert_slide_hit(
+            "例's、'を表示、続きは 'はじめに、概要",
+            "「…を表示、」「続きは 'はじめに、」",
+        )
+        self.assert_slide_hit(
+            "例's、'編、'甲、乙'を表示、続きは '未設定", "「…編、」「…を表示、」"
+        )
+        self.assert_slide_hit(
+            "表示値 '甲、乙'と's、'、続きは '未、設定", "「…、」「続きは '未、」"
+        )
+        self.assert_slide_hit("ラベル '甲、乙'と's、'、比較対象は甲' のまま", "「…、」")
+        self.assert_slide_hit(
+            "表示値 '甲、乙'や's、'を調べる、すると'未、設定",
+            "「…を調べる、」「すると'未、」",
+        )
+        for prefix in ("例", "表示値 '甲、乙'と"):
+            self.assert_slide_hit(
+                f"{prefix}'s、'は同じ形式、続きは '未、設定",
+                "「…は同じ形式、」「続きは '未、」",
+            )
+            self.assert_slide_hit(
+                f"{prefix}'s、' の値、続きは '未、設定",
+                "「…の値、」「続きは '未、」",
+            )
+
+    def test_paired_quotes_starting_with_s(self):
+        self.assertEqual(self.slide_lines("## 例's、t'を表示"), [])
+        self.assertEqual(self.slide_lines("## 例's、'を表示"), [])
+        self.assertEqual(self.slide_lines("## 入力's、'と'未、設定'の扱い"), [])
+        self.assert_slide_hit("例's、'、'未、設定'を表示", "「…、」")
+
+    def test_paired_quotes_before_a_stray_apostrophe(self):
+        self.assert_slide_hit(
+            "例's、'を表示、users' 甲、乙 の確認", "「…を表示、」「users' 甲、」"
+        )
+        self.assert_slide_hit("例's、項目'を表示、続きは'未設定", "「…を表示、」")
+        self.assert_slide_hit(
+            "例's、'を表示。続いて'甲、乙'を入力、users' notes を確認", "「…を入力、」"
+        )
+        self.assert_slide_hit("例's、'を表示、関数 f(θ') の確認", "「…を表示、」")
+        self.assert_slide_hit("例's、'を表示、導関数 θ' = 0 の場合", "「…を表示、」")
+
+    def test_empty_single_quotes_before_another_pair(self):
+        self.assert_slide_hit("空文字 ''、'未設定' の扱い", "「空文字 ''、」")
+        self.assert_slide_hit("空文字 ''、'未、設定' の扱い", "「空文字 ''、」")
+        self.assertEqual(self.slide_lines("## 空文字 ''と'未、設定' の扱い"), [])
 
     def test_comma_outside_the_quotes_is_still_a_candidate(self):
         result = yomiyasu_lint.lint_text("# 発表資料\n\n## '甲、乙' の確認、追加\n", doc_type="slides")
