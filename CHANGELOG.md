@@ -2,7 +2,7 @@
 
 yomiyasu のバージョンごとの変更を書きます。1.1.2 以前の変更は、各バージョンの GitHub のリリースノートを見てください。
 
-## 3.6.1 - 2026-12-22
+## 3.6.1 - 2026-12-24
 
 v3.6.0 で入った Markdown の読み方の後戻りと、v3.2.0 から diff が見落としていた問いの形の依頼の書き換えを直したパッチバージョンです。どちらも Sora-bluesky さんからの報告です（[issue #109](https://github.com/nanaism/yomiyasu/issues/109)、[issue #110](https://github.com/nanaism/yomiyasu/issues/110)）。変えたのは、lint、diff、check が共用する Markdown の読み方（scripts/markdown_visibility.py）と diff（scripts/yomiyasu_diff.py）だけです。推敲の手順（SKILL.md と references）は、SKILL.md のバージョンの行を除いて変えていません。issue #109 を直したため、タブのない文書でも入れ子にしたリスト項目の読み方が変わります（「更新するときの注意」）。
 
