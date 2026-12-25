@@ -5137,8 +5137,8 @@ def _v230_renyo_findings(analysis: dict) -> list[dict]:
 #   確かめる候補。「を求められている」「が求められる」は当てない
 #   この2つは段落の文だけに当て（見出し、箇条書き、表は見ない）、script と essay では外す
 # - 段落の体言止め: 段落の文で「〜を（も）＋漢語の名詞。」で終わる形（速度を改善。）。したのか、するのか、してほしいのかを
-#   確かめる候補。て形の体言止めに当たった文には重ねない。見出し、箇条書き、表は見ない。体言止めが普通の書き方の slides、
-#   minutes、pr、incident、promo、script と、書き手の文体の essay では外す。行頭の印（・、①、【】）で始まる項目、時刻やラベルとコロンで始まる文
+#   確かめる候補。--doc-type manual のときだけ当てる（人の記事にも多い形なので、種類なしとほかの種類では出さない）。
+#   て形の体言止めに当たった文には重ねない。見出し、箇条書き、表は見ない。行頭の印（・、①、【】）で始まる項目、時刻やラベルとコロンで始まる文
 #   （10:05 サービスを復旧。、結果: 速度を改善。）、「〜を参照。」は当てない
 # 見るのは新しい語の規則と同じ見える文字（カギ括弧と引用符の中、英数字の識別子を伏せた字）。引用（> の行）、コード、frontmatter、
 # HTML は見ない。1行に1件で、当たった言い方を _words に並べる。
@@ -5154,7 +5154,7 @@ _AI_PHRASE_PARAGRAPH_ONLY = ("多岐にわたる", "が求められている")
 # 同じく当てない）
 _AI_NOUN_ENDING = "段落の体言止め"
 _AI_NOUN_ENDING_HEAD = _lazy_compile(r"[をも][一-龥々]{2,}[。．]")
-_AI_NOUN_ENDING_SKIP_TYPES = ("slides", "minutes", "pr", "incident", "promo", "script", "essay")
+_AI_NOUN_ENDING_DOC_TYPE = "manual"
 # 項目の印で始まる行と、時刻かラベルで始まる文
 _AI_ITEM_LINE = _lazy_compile(r"\s*[・●○■□◆◇▼▲※①-⑳【]")
 _AI_LABEL_START = _lazy_compile(r"[^、，,:：]{1,15}[:：]")
@@ -5207,7 +5207,7 @@ def _v250_ai_phrase_findings(analysis: dict, doc_type: str | None) -> list[dict]
         if line_no not in candidate_lines:
             new_only.add(line_no)
     noun_lines = set()
-    if doc_type not in _AI_NOUN_ENDING_SKIP_TYPES:
+    if doc_type == _AI_NOUN_ENDING_DOC_TYPE:
         for match in _AI_NOUN_ENDING_HEAD.finditer(text):
             if starts is None:
                 starts = [row["start"] for row in rows]

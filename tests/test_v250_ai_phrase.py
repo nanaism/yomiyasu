@@ -56,7 +56,8 @@ KEEPS = (
     "この手順は欠かせません。", "今や誰もがスマホを持っています。",
     "この挙動を確かめます。", "外れた値を渡すと、エラーという挙動になります。",
     "「これは設定の問題なんよ。」と彼は言った。",
-    "設定を見直して、改善。",
+    "速度を改善。", "設定を見直して、改善。", "そして、計画を発表。", "品質について、議論を開始。",
+    "すべて、手順を確認。",
     # 判断した人や組織が「の」や「たち」「ら」で付く文、役職の語（点検で見つけた形）
     "田中さんの見立てです。", "これは医師の見立てです。", "私の見立てです。", "政府の見立てだ。",
     "私たちは、回復に向かうという見立てです。", "医師たちは、軽い症状で済むという見立てです。",
@@ -68,10 +69,7 @@ KEEPS = (
     # 人や組織が招く文
     "上司が招く食事会に出ます。", "父が招く客を迎えます。", "当店が招く講師は三人です。", "県が招く講師による研修会を開きます。",
     "毎年、母が招く客は近所の人ばかりだ。",
-)
-# 動詞でない「て」「で」と、体言止めだけの文。て形の体言止めには当てず、段落の体言止め（test_paragraph_noun_ending.py）に当てる
-NOT_TE = (
-    "速度を改善。", "そして、計画を発表。", "品質について、議論を開始。", "すべて、手順を確認。",
+    # 動詞でない「て」「で」
     "結果に応じて、方針を検討。", "年間を通じて、販売を継続。", "会場にて、新製品を発表。", "雨のせいで、試合を中止。",
 )
 
@@ -91,11 +89,6 @@ class AiPhraseTest(unittest.TestCase):
                 self.assertEqual(ai(text), [])
                 result = yomiyasu_lint.lint_text(text + "\n")
                 self.assertNotIn("calque", [f["rule"] for f in result["findings"]])
-
-    def test_not_te_sentences_are_not_the_te_form(self):
-        for text in NOT_TE:
-            with self.subTest(text=text):
-                self.assertEqual([f["message"] for f in ai(text)], [yomiyasu_lint._AI_PHRASE_MESSAGE.format("段落の体言止め")])
 
     def test_message_names_no_replacement(self):
         found = ai("この設計は、運用時にリスクが潜む構造です。")

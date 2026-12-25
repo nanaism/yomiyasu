@@ -1,7 +1,7 @@
 """ai_phrase の「段落の体言止め」（issue #106 の1）。
 
-段落の文が「〜を（も）＋漢語の名詞。」で終わる形に info を出す。体言止めが普通の書き方の種類（slides、minutes、pr、incident、
-promo、script）と essay、見出し、箇条書き、表、時刻やラベルで始まる文では出さない。文はすべて自作の合成の文。
+`--doc-type manual` の段落の文が「〜を（も）＋漢語の名詞。」で終わる形に info を出す。種類なしとほかの種類、見出し、
+箇条書き、表、時刻やラベルで始まる文では出さない。文はすべて自作の合成の文。
 """
 from pathlib import Path
 import sys
@@ -17,12 +17,12 @@ from portable import paced_limit, timing_clock  # noqa: E402
 NAME = "段落の体言止め"
 
 
-def ai(text, doc_type=None):
+def ai(text, doc_type="manual"):
     result = yomiyasu_lint.lint_text(text if text.endswith("\n") else text + "\n", doc_type=doc_type)
     return [f for f in result["findings"] if f["rule"] == "ai_phrase"]
 
 
-def marks(text, doc_type=None):
+def marks(text, doc_type="manual"):
     return [f for f in ai(text, doc_type) if NAME in f["message"]]
 
 
@@ -65,11 +65,19 @@ class ParagraphNounEndingTest(unittest.TestCase):
                 self.assertEqual(marks(text), [])
 
     def test_document_types(self):
-        skipped = {"slides", "minutes", "pr", "incident", "promo", "script", "essay"}
         for doc_type in (None,) + tuple(row[0] for row in markdown_visibility.DOC_TYPES):
             with self.subTest(doc_type=doc_type):
                 for text in ("表示の速度を改善。", "文字の大きさも変更。"):
-                    self.assertEqual(len(marks(text, doc_type)), 0 if doc_type in skipped else 1)
+                    self.assertEqual(len(marks(text, doc_type)), 1 if doc_type == "manual" else 0)
+
+    def test_v250_keeps_are_marked_only_in_manual(self):
+        """test_v250_ai_phrase.py の KEEPS の体言止めだけの文は、種類なしでは指摘せず、manual では段落の体言止めに当たる。"""
+        message = yomiyasu_lint._AI_PHRASE_MESSAGE.format(NAME)
+        for text in ("速度を改善。", "そして、計画を発表。", "品質について、議論を開始。", "すべて、手順を確認。",
+                     "結果に応じて、方針を検討。", "年間を通じて、販売を継続。", "会場にて、新製品を発表。", "雨のせいで、試合を中止。"):
+            with self.subTest(text=text):
+                self.assertEqual(ai(text, None), [])
+                self.assertEqual([f["message"] for f in ai(text)], [message])
 
     def test_te_form_is_not_doubled(self):
         message = yomiyasu_lint._AI_PHRASE_MESSAGE.format
