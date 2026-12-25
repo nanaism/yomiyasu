@@ -22,6 +22,9 @@ class ManualVoiceTest(unittest.TestCase):
                              "利用者か担当者かが決まらなければ、利用者の操作にしない"):
                     self.assertIn(part, rule[0])
                 self.assertIn("| 6. 申請の内容が確認されたら、メールが届きます。 |", text)
+                opened = [line for line in text.split("\n") if line.startswith("| 1. 「申請」画面が開かれたら、")]
+                self.assertEqual(len(opened), 1)
+                self.assertIn("と利用者の操作にしない", opened[0])
 
     def test_business_md_keeps_the_same_condition(self):
         """manual.md が合わせる business.md の決まりが、同じ条件のまま残っている。"""
