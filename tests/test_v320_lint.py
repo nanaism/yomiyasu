@@ -286,7 +286,7 @@ class AiPhraseTest(unittest.TestCase):
     def test_existing_forms_keep_their_order(self):
         names = [name for name, _ in yomiyasu_lint._AI_PHRASE_FORMS]
         self.assertEqual(names, ["見立てです", "潜む", "が招く", "欠かせない存在", "という挙動を排除", "なんよ", "て形の体言止め",
-                                 "多岐にわたる", "が求められている"])
+                                 "多岐にわたる", "が求められている", "段落の体言止め"])
         found = ai("この設計は、運用時にリスクが潜む構造で、確かめる項目は多岐にわたります。")
         self.assertEqual(found[0]["message"], yomiyasu_lint._AI_PHRASE_MESSAGE.format("潜む、多岐にわたる"))
 

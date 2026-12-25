@@ -5136,6 +5136,10 @@ def _v230_renyo_findings(analysis: dict) -> list[dict]:
 # - が求められている（3.2.0）: 「が求められている」「が求められています」「が求められており」など。誰が何を求めているのかを
 #   確かめる候補。「を求められている」「が求められる」は当てない
 #   この2つは段落の文だけに当て（見出し、箇条書き、表は見ない）、script と essay では外す
+# - 段落の体言止め: 段落の文で「〜を（も）＋漢語の名詞。」で終わる形（速度を改善。）。したのか、するのか、してほしいのかを
+#   確かめる候補。--doc-type manual のときだけ当てる（人の記事にも多い形なので、種類なしとほかの種類では出さない）。
+#   て形の体言止めに当たった文には重ねない。見出し、箇条書き、表は見ない。行頭の印（・、①、【】）で始まる項目、時刻やラベルとコロンで始まる文
+#   （10:05 サービスを復旧。、結果: 速度を改善。）、「〜を参照。」は当てない
 # 見るのは新しい語の規則と同じ見える文字（カギ括弧と引用符の中、英数字の識別子を伏せた字）。引用（> の行）、コード、frontmatter、
 # HTML は見ない。1行に1件で、当たった言い方を _words に並べる。
 _V250_RULES = ("ai_phrase",)
@@ -5146,6 +5150,14 @@ _AI_PHRASE_HEAD = _lazy_compile(r"見立て|潜|招く|欠かせない存在|挙
 _AI_PHRASE_HEAD_V320 = _lazy_compile(r"多岐に|求められて")
 # 3.2.0 で足した形。段落の文だけに当て、script と essay では外す
 _AI_PHRASE_PARAGRAPH_ONLY = ("多岐にわたる", "が求められている")
+# 段落の体言止めと、その手掛かり。手掛かりが当たった行だけで調べる（強調の記号を挟んだ「を**改善**。」は、て形の体言止めと
+# 同じく当てない）
+_AI_NOUN_ENDING = "段落の体言止め"
+_AI_NOUN_ENDING_HEAD = _lazy_compile(r"[をも][一-龥々]{2,}[。．]")
+_AI_NOUN_ENDING_DOC_TYPE = "manual"
+# 項目の印で始まる行と、時刻かラベルで始まる文
+_AI_ITEM_LINE = _lazy_compile(r"\s*[・●○■□◆◇▼▲※①-⑳【]")
+_AI_LABEL_START = _lazy_compile(r"[^、，,:：]{1,15}[:：]")
 # 判断した人と招く人や組織の語。語のあとに「たち」「ら」「ども」「陣」「側」が付いてもよい
 _AI_PERSON_WORDS = (r"人|者|員|士|医|さん|様|さま|氏|先生|医師|専門家|アナリスト|エコノミスト|記者|筆者|編集部|当社|弊社|同社|会社"
                     r"|政府|当局|警察|検察|日銀|銀行|気象台|省|庁|局|都|府|県|市|区|町|村|国|自治体|委員会|協会|機関|大学|研究所"
@@ -5170,12 +5182,13 @@ _AI_PHRASE_FORMS = (
     # 3.2.0
     ("多岐にわたる", _lazy_compile(r"多岐に(?:わた|渡)(?:る|り|っ)")),
     ("が求められている", _lazy_compile(r"が求められて(?:いる|います|いた|いました|おり)")),
+    (_AI_NOUN_ENDING, _lazy_compile(r"[をも](?!参照[。．])[一-龥々]{2,}[。．]$")),
 )
 
 
 def _v250_ai_phrase_findings(analysis: dict, doc_type: str | None) -> list[dict]:
     """ai_phrase の候補。文書全体に一度だけ手掛かり（_AI_PHRASE_HEAD と、3.2.0 の _AI_PHRASE_HEAD_V320）を当て、当たった行を
-    見える文字で調べる。_AI_PHRASE_HEAD_V320 だけが当たった行は、3.2.0 の2つの形だけを調べる。"""
+    見える文字で調べる。_AI_PHRASE_HEAD_V320 だけが当たった行は、3.2.0 の2つの形だけを調べる。段落の体言止めは _AI_NOUN_ENDING_HEAD が当たった行だけで調べる。"""
     rows = analysis["lines"]
     if not rows:
         return []
@@ -5193,6 +5206,15 @@ def _v250_ai_phrase_findings(analysis: dict, doc_type: str | None) -> list[dict]
         line_no = bisect_right(starts, match.start())
         if line_no not in candidate_lines:
             new_only.add(line_no)
+    noun_lines = set()
+    if doc_type == _AI_NOUN_ENDING_DOC_TYPE:
+        for match in _AI_NOUN_ENDING_HEAD.finditer(text):
+            if starts is None:
+                starts = [row["start"] for row in rows]
+            line_no = bisect_right(starts, match.start())
+            noun_lines.add(line_no)
+            if line_no not in candidate_lines:
+                new_only.add(line_no)
     out = []
     for line_no in sorted(candidate_lines | new_only):
         row = rows[line_no - 1]
@@ -5203,11 +5225,18 @@ def _v250_ai_phrase_findings(analysis: dict, doc_type: str | None) -> list[dict]
         for sentence in (part.strip() for part in _V220_SENTENCE.findall(scan)):
             if not sentence:
                 continue
+            te_ending = False
             for name, pattern in _AI_PHRASE_FORMS:
-                if line_no in new_only and name not in _AI_PHRASE_PARAGRAPH_ONLY:
+                if line_no in new_only and name not in _AI_PHRASE_PARAGRAPH_ONLY and name != _AI_NOUN_ENDING:
                     continue
                 match = pattern.search(sentence)
-                if match is None or name in words:
+                if match is None:
+                    continue
+                if name == _AI_NOUN_ENDING and (te_ending or line_no not in noun_lines
+                                                or row["kind"] != "paragraph" or _AI_ITEM_LINE.match(scan)
+                                                or _AI_LABEL_START.match(sentence)):
+                    continue
+                if name in words and name != "て形の体言止め":
                     continue
                 if name == "見立てです" and _AI_JUDGE.search(sentence, 0, sentence.index("見立て", match.start())):
                     continue
@@ -5219,6 +5248,10 @@ def _v250_ai_phrase_findings(analysis: dict, doc_type: str | None) -> list[dict]
                                               or row["kind"] != "paragraph"
                                               or sentence[:match.start() + 2].endswith(_TE_NOT_VERB)):
                     continue
+                if name == "て形の体言止め":
+                    te_ending = True
+                    if name in words:
+                        continue
                 if name in _AI_PHRASE_PARAGRAPH_ONLY and (doc_type in ("script", "essay") or row["kind"] != "paragraph"):
                     continue
                 words.append(name)
