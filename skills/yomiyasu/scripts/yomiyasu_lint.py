@@ -4889,20 +4889,28 @@ _SLIDE_MESSAGE = ("スライドの見出しや1行の箇条で、間を作るだ
 # 含むときは、伏せた所のあとから切り出して頭に「…」を付ける（引用の中の読点まで外す候補と読み違えないように）
 _SLIDE_ATX = _lazy_compile(r"^ {0,3}(#{1,6})(?:[ \t]+|$)")
 _SLIDE_HEADING_COMMA = _lazy_compile(r"、|(?<![0-9０-９])，|，(?![0-9０-９]{3}(?![0-9０-９]))")
-_SLIDE_QUOTED_TERM = r"'(?!\s*[、，]\s*\w)[一-龥々ぁ-んァ-ヴー、，\s]*'"
+# 所有格の 's の後ろで、日本語の語を囲む単引用符を探す。'甲's、のように閉じのすぐ後ろが英数字なら、
+# その語で打ち切る。並びの末尾でだけ調べると、'甲's、が続く行を 's ごとに末尾まで読み直してしまう。
+_SLIDE_QUOTED_TERM = r"'(?!\s*[、，]\s*\w)[一-龥々ぁ-んァ-ヴー、，\s]*'(?![A-Za-z0-9])"
+# 「'甲'や's、'」のように引用のすぐ後ろにひらがなが1字あるときは、次の 's を所有格と読まない。
 _SLIDE_QUOTES_AFTER_POSSESSIVE = _lazy_compile(
     r"(?<=\w)(?<!'[ぁ-ん])(?P<suffix>'s\b[^'\n]*[、，\s])"
-    rf"(?P<terms>{_SLIDE_QUOTED_TERM}(?:[^'\n]*{_SLIDE_QUOTED_TERM})*)(?![A-Za-z0-9])"
+    rf"(?P<terms>{_SLIDE_QUOTED_TERM}(?:[^'\n]*{_SLIDE_QUOTED_TERM})*)"
 )
+# 「'を表示、続きは'」のように、引用の閉じと次の開きの間にある説明を見分ける。
 _SLIDE_QUOTE_LEAD_IN = _lazy_compile(
     r"'\s*(?:について|(?:を|[はのがにとでもへや](?![ぁ-ん])|から|まで|より|など)[^'、，\n]+)"
     r"[、，][^'\n]*'$"
 )
 _SLIDE_QUOTED_LIST = _lazy_compile(r"'[^'、，\n]+[、，][^'\n]+'")
+# 3.5.0: 見出しの、対になった半角の単引用符。英数字のすぐあとの「'」は語の中のアポストロフィー（It's）なので開きにせず、
+# 英数字のすぐ前の「'」は閉じにしない。空の引用 '' もここで閉じる。
+# 2つ目の選択肢では、'It's、ok' のように英数字の間のアポストロフィーを越えて閉じを探す。
+# '24年 のような略記から次の引用までを伏せないよう、この読み方では数字の前の「'」から開かない。
 _SLIDE_SINGLE_QUOTES = _lazy_compile(
     r"(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])"
     r"|(?:(?<!\w)|(?<=[一-龥々ぁ-んァ-ヴー])(?!'s\b))"
-    r"'(?:[^'\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'(?![A-Za-z0-9])"
+    r"'(?![0-9])(?:[^'\n]|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*'(?![A-Za-z0-9])"
 )
 _SLIDE_HEADING_MESSAGE = ("スライドの見出しの読点（当たった言い方: {}）の候補です。カギ括弧や引用符の中と数字の区切りを除き、"
                           "見出しには読点を残しません。並べた語は「・」でつなぎ、条件や逆接、理由を表す語は残して読点だけを外すか、"
@@ -4949,7 +4957,8 @@ def _v240_slide_single_lines(analysis: dict) -> list[int]:
 
 def _v240_slide_texts(analysis: dict, line_no: int, heading: bool = False) -> tuple[str, str, list[int]]:
     """(見える文字、伏せた所を「＿」にした文字、見える文字の各字の元の行での位置)。太字の記号は外す。
-    3.5.0: heading のときは、対になった半角の単引用符（'甲、乙'）の中も伏せる（_SLIDE_SINGLE_QUOTES）。"""
+    見出しでは、対になった半角の単引用符の中を伏せる。空の引用や語中にアポストロフィーがある引用も扱う。
+    所有格の 's を引用の開きと読んだときは、後ろの語の並びから引用の範囲を見直す。"""
     raw = analysis["lines"][line_no - 1]["raw"]
     visible_raw = _prose_visible_text(analysis, line_no)
     if len(visible_raw) == len(raw):
@@ -4976,6 +4985,8 @@ def _v240_slide_texts(analysis: dict, line_no: int, heading: bool = False) -> tu
         words = masked
         masked = _SLIDE_SINGLE_QUOTES.sub(lambda m: " " * len(m.group()), words)
         if "'s" in words:
+            # 「田中's、'甲、乙'」で「's、'」を伏せたら、所有格の後ろの読点を戻し、「'甲、乙'」を伏せ直す。
+            # 「例's、'を表示、続きは'未設定」のように、後ろが次の引用までの説明なら「's、'」のままにする。
             chars = list(masked)
             last_quote = words.rfind("'")
             for match in _SLIDE_QUOTES_AFTER_POSSESSIVE.finditer(words):
@@ -4983,10 +4994,14 @@ def _v240_slide_texts(analysis: dict, line_no: int, heading: bool = False) -> tu
                     continue
                 end = match.end()
                 if masked[end - 1] != "'":
+                    # 最後の語の閉じから行内の最後の「'」までをひと続きに伏せていたら、末尾の引用が
+                    # 閉じていない可能性がある。間に別の「'」があれば、後続の引用を残す。
                     if words.find("'", end) != last_quote:
                         continue
                     if not masked[end - 1 : last_quote + 1].isspace():
                         continue
+                    # 「's、'と'について、'」の「'と'」だけでは引用の並びとみなさない。
+                    # 読点を含む語が2つに満たないときは、最後の語に「の確認、続きは」などの説明が続く場合だけ戻す。
                     quoted_terms = _SLIDE_SINGLE_QUOTES.findall(match["terms"])
                     if len(quoted_terms) < 2:
                         continue

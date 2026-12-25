@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import markdown_visibility  # noqa: E402
 import yomiyasu_diff  # noqa: E402
 import yomiyasu_lint  # noqa: E402
+from portable import paced_limit, timing_clock  # noqa: E402
 
 SENTENCE = "仕様が静かに壊れる。"
 
@@ -173,6 +174,40 @@ class SlideHeadingSingleQuoteTests(unittest.TestCase):
         self.assert_slide_hit("'It's 甲、乙'、'丙、丁'", "「…、」")
         self.assert_slide_hit(
             "田中's、It's ready、'動作確認、OK'を表示", "「田中's、」「It's ready、」"
+        )
+
+    def test_abbreviated_year_before_an_apostrophe(self):
+        for heading, hit in (
+            ("'24年度 What's New、'新機能・改善'の紹介", "「'24年度 What's New、」"),
+            ("'25年は Don't Stop、'継続' がテーマ", "「'25年は Don't Stop、」"),
+            ("'24年 O'Reilly 新刊、'入門' シリーズ", "「'24年 O'Reilly 新刊、」"),
+        ):
+            with self.subTest(heading=heading):
+                self.assert_slide_hit(heading, hit)
+        self.assertEqual(self.slide_lines("## '24年、25年'の比較"), [])
+
+    def test_repeated_possessive_suffixes_finish_quickly(self):
+        # 閉じの直後の英字を最後の語でしか確かめないと、各 's から行末まで読み直す。
+        heading = "## " + "'甲's、" * 12000
+        clock = timing_clock()
+        started = clock()
+        self.assertEqual(self.slide_lines(heading), [3])
+        elapsed = clock() - started
+        limit, detail = paced_limit(2.0, elapsed)
+        self.assertLess(elapsed, limit, detail)
+
+    def test_literal_s_after_a_quoted_term(self):
+        self.assert_slide_hit("表示値 '甲'や's、'乙、丙'の確認", "「…乙、」")
+
+    def test_other_quoted_terms_after_possessive(self):
+        self.assert_slide_hit(
+            "Bob's、'甲、乙'と'丙、丁' 'API、SDK' 'CLI、GUI'", "「Bob's、」"
+        )
+
+    def test_literal_s_followed_by_another_quotation(self):
+        self.assertEqual(self.slide_lines("## 文字列's、'と'について、'を比較"), [])
+        self.assert_slide_hit(
+            "例's、'を入力、次に'甲、乙'と'丙、丁'を表示", "「…を入力、」"
         )
 
     def test_possessive_before_a_quoted_list(self):
