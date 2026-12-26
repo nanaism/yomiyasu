@@ -9453,10 +9453,12 @@ def _emoji_finder() -> Callable[[str], Sequence[str]]:
     if not _EMOJI_FINDER:
         finder = None
         try:
+            path = str(Path(str(Path(str(Path(os.path.normpath(__file__)).absolute())).parent), 'yomiyasu_lint.py'))
             module = sys.modules.get("yomiyasu_lint")
-            if module is None or not hasattr(module, "_emoji_matches"):
+            found = getattr(module, "__file__", None)
+            # 別の場所の yomiyasu_lint が先に読まれていることがあるので、隣のファイルから読んだものだけを使う
+            if not found or str(Path(os.path.normpath(found)).absolute()) != path or not hasattr(module, "_emoji_matches"):
                 import importlib.util
-                path = str(Path(str(Path(str(Path(os.path.normpath(__file__)).absolute())).parent), 'yomiyasu_lint.py'))
                 spec = importlib.util.spec_from_file_location("_yomiyasu_lint_for_diff", path)
                 if spec is None or spec.loader is None:
                     raise ImportError("yomiyasu_lint.py を読み込めません")
