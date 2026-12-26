@@ -1928,6 +1928,10 @@ def _run_checks(ctx: _Context, snapshots: dict[int, str], stance: str | None, ti
     commands = OrderedDict()
     commands["lint"] = ([sys.executable, "-B", str(Path(_HERE, 'yomiyasu_lint.py')), "--json"] + context
                         + [final_snapshot])
+    # 順に動かすので、時間のかかる diff を最後にする（diff が --timeout を使い切っても、原文の lint の数を出せる）
+    if ctx.diff_source is not None:
+        commands["source_lint"] = ([sys.executable, "-B", str(Path(_HERE, 'yomiyasu_lint.py')), "--json"]
+                                   + context + [snapshots[id(ctx.diff_source)]])
     if "diff" in ctx.required:
         command = [sys.executable, "-B", str(Path(_HERE, 'yomiyasu_diff.py')), "--json"]
         if stance is not None:
@@ -1936,9 +1940,6 @@ def _run_checks(ctx: _Context, snapshots: dict[int, str], stance: str | None, ti
         for item in ctx.materials:
             command += ["--material", snapshots[id(item)]]
         commands["diff"] = command + context + [snapshots[id(ctx.diff_source)], final_snapshot]
-    if ctx.diff_source is not None:
-        commands["source_lint"] = ([sys.executable, "-B", str(Path(_HERE, 'yomiyasu_lint.py')), "--json"]
-                                   + context + [snapshots[id(ctx.diff_source)]])
     targets = {"lint": OrderedDict((("final", ctx.final.sha256),))}
     if ctx.diff_source is not None:
         targets["diff"] = OrderedDict((("source", ctx.diff_source.sha256), ("final", ctx.final.sha256)))

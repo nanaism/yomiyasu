@@ -1197,6 +1197,18 @@ class TestInProcessTools(CheckCase):
         self.assertEqual((status, code, stdout, stderr, error),
                          ("timeout", None, None, "", "時間切れ（--timeout の秒数を超えた）"))
 
+    def test_source_lint_finishes_when_diff_uses_up_the_timeout(self):
+        """diff が --timeout を使い切っても、原文の lint は済んでいて、原文の候補の数を出す。"""
+        scripts = copy_scripts(self.root, "skill-slow-diff")
+        inject_cli_code(scripts / "yomiyasu_diff.py", ("import threading", "threading.Event().wait(30)"))
+        a = self.write("a.md", "保存期間は3日です。\n")
+        b = self.write("b.md", "保存期間は30日です。\n")
+        process = self.check("run", "--source", a, "--final", b, "--json", "--timeout", "3",
+                             script=scripts / "yomiyasu_check.py")
+        self.assertEqual(process.returncode, 3, process.stdout + process.stderr)
+        result = json.loads(process.stdout)
+        self.assertEqual(result["candidate_counts"]["source_status"], "ran")
+
     def test_diff_ignores_an_unrelated_lint_module(self):
         """別の場所の yomiyasu_lint が先に読まれていても、diff は隣の yomiyasu_lint.py で絵文字を数える。"""
         spec = importlib.util.spec_from_file_location("_diff_under_test", str(CHECK.with_name("yomiyasu_diff.py")))
