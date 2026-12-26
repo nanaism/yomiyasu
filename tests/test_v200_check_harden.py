@@ -1209,6 +1209,37 @@ class TestInProcessTools(CheckCase):
         result = json.loads(process.stdout)
         self.assertEqual(result["candidate_counts"]["source_status"], "ran")
 
+    def test_exception_from_a_tool_keeps_its_type_message_and_location(self):
+        """ツールの main から例外が漏れたら、終了コード1とし、例外の型と文、起きた場所を標準エラーと記録に残す。"""
+        for name in ("lint", "diff"):
+            with self.subTest(tool=name):
+                scripts = copy_scripts(self.root, "skill-crash-" + name)
+                inject_cli_code(scripts / "yomiyasu_{}.py".format(name), ("raise ValueError(\"probe boom\")",))
+                a = self.write("a.md", "保存期間は3日です。\n")
+                b = self.write("b.md", "保存期間は30日です。\n")
+                process = self.check("run", "--source", a, "--final", b, "--new-run", script=scripts / "yomiyasu_check.py")
+                self.assertEqual(process.returncode, 3, process.stdout + process.stderr)
+                entry = self.check_entry(self.record_from(split_lines(process.stdout))[1], name)
+                self.assertEqual((entry["status"], entry["exit_code"], entry["error"]), ("error", 1, "終了コード1"))
+                lines = entry["stderr"].splitlines()
+                self.assertEqual(lines[0], "yomiyasu_{}.py: 内部エラー: ValueError: probe boom".format(name))
+                self.assertEqual(lines[1], "Traceback (most recent call last):")
+                self.assertEqual(lines[-1], "ValueError: probe boom")
+                self.assertRegex(entry["stderr"], r"yomiyasu_{}\.py\", line \d+, in main".format(name))
+                self.assertIn(entry["stderr"].rstrip("\n"), process.stderr)
+
+    def test_tool_that_cannot_be_loaded_is_not_reported_as_a_crash(self):
+        """ツールを読み込めないときは、終了コードなしの「動かせません」とし、読み込みに失敗した場所を残す。"""
+        check = load_check()
+        with mock.patch.object(check, "_tool_module", side_effect=ImportError("probe import")):
+            children = check._Children(30, dict(os.environ), cwd=str(self.root))
+            children.start("lint", [sys.executable, "-B", "yomiyasu_lint.py"])
+            status, code, stdout, stderr, _, error = children.wait()["lint"]
+        self.assertEqual((status, code, stdout, error),
+                         ("error", None, None, "同一プロセスで動かせません（ImportError: probe import）"))
+        self.assertEqual(stderr.splitlines()[0], "Traceback (most recent call last):")
+        self.assertEqual(stderr.splitlines()[-1], "ImportError: probe import")
+
     def test_diff_ignores_an_unrelated_lint_module(self):
         """別の場所の yomiyasu_lint が先に読まれていても、diff は隣の yomiyasu_lint.py で絵文字を数える。"""
         spec = importlib.util.spec_from_file_location("_diff_under_test", str(CHECK.with_name("yomiyasu_diff.py")))

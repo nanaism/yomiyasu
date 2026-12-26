@@ -1487,9 +1487,11 @@ def _tool_module(tool_path: str) -> ModuleType:
 
 
 def _invoke_tool(tool_path: str, argv: list[str], stderr_buffer: io.StringIO) -> int:
-    """ツールの main を呼び、終了コードを返す。SystemExit の文字列 code は標準エラーへ書く。"""
+    """ツールの main を呼び、終了コードを返す。SystemExit の文字列 code と、main から漏れた例外は標準エラーへ書く。
+    ツールを読み込めないときの例外は、呼ぶ側へ渡す（動かせなかったことと、動かして失敗したことを分ける）。"""
+    main = _tool_module(tool_path).main
     try:
-        result = _tool_module(tool_path).main(argv)
+        result = main(argv)
         return result if isinstance(result, int) else 0
     except SystemExit as exit_error:
         raw = exit_error.code
@@ -1498,6 +1500,10 @@ def _invoke_tool(tool_path: str, argv: list[str], stderr_buffer: io.StringIO) ->
         if isinstance(raw, int):
             return raw
         stderr_buffer.write("{}\n".format(raw))
+        return 1
+    except BaseException as error:  # 子プロセスと同じく、終了コード1とトレースバックで原因を残す
+        stderr_buffer.write("{}: 内部エラー: {}: {}\n{}".format(
+            Path(tool_path).name, type(error).__name__, error, traceback.format_exc()))
         return 1
 
 
@@ -1611,7 +1617,8 @@ class _Children(object):
                     stream.attach(buffer)
             try:
                 outcome["code"] = _invoke_tool(tool_path, argv, stderr_buffer)
-            except BaseException as error:  # ツール側の例外は結果へ畳む
+            except BaseException as error:  # ツールを読み込めない。結果を必ず残す
+                stderr_buffer.write(traceback.format_exc())
                 outcome["error"] = error
             finally:
                 for stream in (sys.stdout, sys.stderr):
