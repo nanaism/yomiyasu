@@ -8,6 +8,7 @@ check の段の問いへの勧めのうち実装が要るもの）。
 - 動かし方と一時フォルダの扱いは test_v200_check.py の CheckCase と同じ。
 """
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -16,9 +17,12 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import types
 import unicodedata
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from portable import paced_limit, timing_clock  # noqa: E402
@@ -1147,7 +1151,7 @@ class TestReviewChildContext(CheckCase):
                 scripts = copy_scripts(self.root, "skill-context-{}".format(number))
                 function = "lint_text" if name == "lint" else "diff"
                 inject_cli_code(scripts / "yomiyasu_{}.py".format(name), (
-                    "_yomiyasu_test_real = {}".format(function),
+                    "_yomiyasu_test_real = globals().get('_yomiyasu_test_real', {})".format(function),
                     "def {}(*args, **kwargs):".format(function)) + tuple("    " + line for line in body) + (
                     "    return result",))
                 process = self.check("run", "--source", a, "--final", b, "--new-run", *extra,
@@ -1161,6 +1165,48 @@ class TestReviewChildContext(CheckCase):
                 entry = self.check_entry(record, name)
                 self.assertEqual(entry["status"], "error")
                 self.assertIn("context", entry["error"])
+
+
+class TestInProcessTools(CheckCase):
+    """lint と diff を同じプロセスで動かすときの、時間切れの判定と、読み込むモジュールの取り違え。"""
+
+    def test_tool_that_fails_after_the_deadline_is_still_a_timeout(self):
+        """締め切りを過ぎたツールが、作業フォルダを戻したあとに失敗して終わっても、内部エラーではなく時間切れにする。"""
+        check = load_check()
+        release = threading.Event()
+
+        def late_failure(argv):
+            release.wait(10)
+            sys.stderr.write("late failure\n")
+            return 2
+
+        real_swapped = check._Children._swapped
+
+        @contextlib.contextmanager
+        def swapped(children, *args):
+            with real_swapped(children, *args):
+                yield
+            release.set()
+            children._threads[-1].join(10)
+
+        with mock.patch.object(check, "_tool_module", return_value=mock.Mock(main=late_failure)), \
+                mock.patch.object(check._Children, "_swapped", swapped):
+            children = check._Children(0.05, dict(os.environ), cwd=str(self.root))
+            children.start("lint", [sys.executable, "-B", "yomiyasu_lint.py"])
+            status, code, stdout, stderr, _, error = children.wait()["lint"]
+        self.assertEqual((status, code, stdout, stderr, error),
+                         ("timeout", None, None, "", "時間切れ（--timeout の秒数を超えた）"))
+
+    def test_diff_ignores_an_unrelated_lint_module(self):
+        """別の場所の yomiyasu_lint が先に読まれていても、diff は隣の yomiyasu_lint.py で絵文字を数える。"""
+        spec = importlib.util.spec_from_file_location("_diff_under_test", str(CHECK.with_name("yomiyasu_diff.py")))
+        diff = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(diff)
+        unrelated = types.ModuleType("yomiyasu_lint")
+        unrelated.__file__ = str(self.root / "yomiyasu_lint.py")
+        unrelated._emoji_matches = lambda text: ["unrelated"] * 5
+        with mock.patch.dict(sys.modules, {"yomiyasu_lint": unrelated}):
+            self.assertEqual(list(diff._emoji_finder()("完了😀")), ["😀"])
 
 
 class TestReviewInheritedSource(CheckCase):

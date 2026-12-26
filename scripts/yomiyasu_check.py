@@ -40,14 +40,13 @@ import platform  # noqa: E402
 import tempfile  # noqa: E402
 import importlib  # noqa: E402
 import importlib.util  # noqa: E402
-import importlib.machinery  # noqa: E402
 import threading  # noqa: E402
 import traceback  # noqa: E402
 import unicodedata  # noqa: E402
 from collections import Counter, OrderedDict  # noqa: E402
 from collections.abc import Callable, Generator, Iterable, Sequence  # noqa: E402
 from pathlib import Path  # noqa: E402
-from types import CodeType, FrameType, ModuleType  # noqa: E402
+from types import FrameType, ModuleType  # noqa: E402
 from typing import NoReturn, Optional, Protocol, Tuple  # noqa: E402
 
 # 登録のロックを持つ間は、OS の排他ロックもかける（プロセスが終われば OS が外す）
@@ -157,9 +156,6 @@ _ATTEMPT_FILE = re.compile(r"^attempt-([0-9]+)\.json$")
 _BY_PATH_ENTRY = re.compile(r"^([0-9]{8}T[0-9]{6}Z)\.(.+)\.([0-9]+)$")
 _TOOL_VERSION = re.compile(r"^__version__\s*=\s*[\"']([^\"']+)[\"']\s*$", re.M)
 _DEFAULT_TIMEOUT = 90          # 子プロセスの検査に使える秒数の合計の既定（Claude Code の Bash の既定の上限120秒より短い）
-# 子を待つ秒数がこれを超えたら、上限なしで待つ。とても大きな --timeout（約25日を超える値）は、OS の待ち方の時間の形を超えて
-# OverflowError になるため（反証で見つけた例）。約11.6日なので、上限なしとみなしても違いは出ない
-_WAIT_LIMIT = 1000000
 _MATERIALS_VERSION_LINE = re.compile(r"^MATERIALS_FORMAT_VERSION\s*=\s*([0-9]+)\s*(?:#.*)?$", re.M)
 # 人が読む文に書く検査名（完了報告の4語）。状態の行の checks= と failed= は名前のまま
 _CHECK_LABELS = {"lint": "lint", "diff": "diff", "materials": "資料との照合"}
@@ -1485,26 +1481,9 @@ def _was_checked_final(state: str, source: _Input) -> bool:
 
 # ---- 検査 ----
 
-def _wait_seconds(remaining: float) -> float | None:
-    """子を待つ秒数。_WAIT_LIMIT を超える値は上限なし（None）にする（OverflowError を避ける。反証で見つけた例）。"""
-    return None if remaining > _WAIT_LIMIT else remaining
-
-
-_MODULES: dict = {}
-
-
 def _tool_module(tool_path: str) -> ModuleType:
-    """ツールを import して使い回す。初期化はプロセス内で 1 回だけになる。"""
-    module = _MODULES.get(tool_path)
-    if module is None:
-        name = "_yomiyasu_child_" + Path(tool_path).stem
-        spec = importlib.util.spec_from_file_location(name, tool_path)
-        if spec is None or spec.loader is None:
-            raise ImportError("{} を読み込めません".format(tool_path))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _MODULES[tool_path] = module
-    return module
+    """check が読み込んだ lint か diff を返す（同じファイルを2回読み込まない）。"""
+    return _lint_module() if Path(tool_path).name == "yomiyasu_lint.py" else _diff_module()
 
 
 def _invoke_tool(tool_path: str, argv: list[str], stderr_buffer: io.StringIO) -> int:
@@ -1648,18 +1627,19 @@ class _Children(object):
                 if remaining <= 0:
                     break
                 thread.join(min(remaining, 0.05))
-        if thread.is_alive():
-            # 超過したスレッドは daemon のまま残す（プロセス終了と共に落ちる）
-            self.stopped = True
-            return {"timeout": True}
+            if thread.is_alive():
+                # 時間切れは作業フォルダを戻す前に決める。戻したあとは、残したスレッドが写しを開けずに失敗して終わることがある。
+                # 超過したスレッドは daemon のまま残す（プロセス終了と共に落ちる）
+                self.stopped = True
+                return {"timeout": True, "stderr": stderr_buffer.getvalue()}
         self._restore_streams()
         return outcome
 
     def _verdict(self, outcome: dict, stdout_buffer: io.StringIO, stderr_buffer: io.StringIO,
                  started: float) -> ChildResult:
-        stderr = stderr_buffer.getvalue()
         if outcome.get("timeout"):
-            return _child_result("timeout", None, None, stderr, started, "時間切れ（--timeout の秒数を超えた）")
+            return _child_result("timeout", None, None, outcome["stderr"], started, "時間切れ（--timeout の秒数を超えた）")
+        stderr = stderr_buffer.getvalue()
         if "error" in outcome:
             error = outcome["error"]
             return _child_result("error", None, None, stderr, started,
@@ -5926,4 +5906,3 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

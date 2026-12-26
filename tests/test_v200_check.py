@@ -335,19 +335,22 @@ def main_insertion_point(source):
 
 
 def inject_cli_exit_3(path):
-    """読み込みの時点で終了コード3で終わるようにする。"""
+    """main を呼ばれたときに終了コード3で終わるようにする（import の振る舞いは変えない）。"""
     inject_cli_code(path, ("import sys as _yomiyasu_test_sys",
                            "_yomiyasu_test_sys.stderr.write(\"internal error injected by test_v200_check\\n\")",
                            "_yomiyasu_test_sys.exit(3)"))
 
 
 def inject_cli_code(path, code_lines):
-    """code_lines（字下げなしの行）を、子として読み込まれたときだけ実行する。
+    """main を呼ばれたときだけ、code_lines（字下げなしの行）をモジュールの最上位の文として先に実行する（import の振る舞いは変えない）。
     差し込む場所は main_insertion_point()。"""
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines(True)
     at = main_insertion_point(source)
-    snippet = "if __name__.startswith(\"_yomiyasu_child_\"):\n" + "".join("    " + line + "\n" for line in code_lines)
+    snippet = ("_yomiyasu_test_main = main\n"
+               "def main(argv=None):\n"
+               "    exec({!r}, globals())\n"
+               "    return _yomiyasu_test_main(argv)\n").format("\n".join(code_lines) + "\n")
     path.write_bytes(("".join(lines[:at]) + snippet + "".join(lines[at:])).encode("utf-8"))
 
 
