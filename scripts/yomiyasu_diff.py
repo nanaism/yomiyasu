@@ -13445,7 +13445,9 @@ def _value_tokens(sides: _Sides, side: int, regex: re.Pattern[str]) -> list:
     out = []
     facts = {}      # 3.4.0（▲△の符号）: 行ごとの▲・△の覚え（_triangle_token、_block_arrows）
     mask_runs = {}  # 3.4.0（伏せた番号）: 行ごとの「*」の並びの覚え（_closing_star_runs）
-    for match in regex.finditer(text):
+    # 数値の検査と同じ半角の形で単位を探す。位置は変わらないので、表示には元の文字を使える。
+    source = text.translate(_HALF_WIDTH) if regex is _SCIENTIFIC_VALUE else text
+    for match in regex.finditer(source):
         a, b = match.span()
         line = sides.line_of(side, a)
         if analysis["lines"][line - 1]["kind"] in _VALUE_SKIP_KINDS:
@@ -13479,6 +13481,8 @@ def _value_tokens(sides: _Sides, side: int, regex: re.Pattern[str]) -> list:
             continue
         # 比べるのは key（引用は書き方をそろえた形）、出すのは body.text（書いてあるとおり）
         key = _citation_key(value) if regex is _CITATION else value
+        if regex is _SCIENTIFIC_VALUE:
+            value = re.sub(r"[ \t　]+", "", text[a:b])
         out.append((key, _Body(value, raw, line, a)))
     return out
 
@@ -13637,7 +13641,7 @@ def _immutable_values(sides: _Sides, risks: Sequence, groups: list | None = None
                         continue
                     line_key = "old_line" if side == "removed" else "new_line"
                     if not any(r["kind"] == "number" and r.get(line_key) == own[1].line
-                               and own[0] in [re.sub(r"[ \t　]+", "", v) for v in r["detail"].get(side, [])]
+                               and own[0] in [re.sub(r"[ \t　]+", "", v.translate(_HALF_WIDTH)) for v in r["detail"].get(side, [])]
                                for r in risks):
                         covered = False
                 if covered:
