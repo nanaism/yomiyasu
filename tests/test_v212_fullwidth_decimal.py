@@ -32,6 +32,25 @@ class FullwidthDecimalTest(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertEqual(kinds(old, new), kinds(half_old, half_new))
 
+    def test_decimal_width_alone_does_not_add_or_remove_a_number(self):
+        half = "長さは3.14cmです。"
+        for value in ("３．１４cm", "3．14cm"):
+            full = f"長さは{value}です。"
+            with self.subTest(value=value):
+                self.assertEqual(kinds(half, full), [])
+                self.assertEqual(kinds(full, half), [])
+
+    def test_changed_spaced_unit_keeps_the_printed_digits(self):
+        for number in ("３", "３．１４"):
+            with self.subTest(number=number):
+                old, new = f"重さは{number} mgです。", f"重さは{number} gです。"
+                risks = yomiyasu_diff.diff(old, new)["meaning_risks"]
+                self.assertEqual([(r["kind"], r["subkind"]) for r in risks], [("number", "replaced")])
+                self.assertEqual(risks[0]["detail"], {"removed": [number + "mg"], "added": [number + "g"]})
+
+    def test_changed_attached_unit_is_not_reported_twice(self):
+        self.assertEqual(kinds("長さは１４mmです。", "長さは１４cmです。"), [("number", "replaced")])
+
     def test_cli_exit_code(self):
         with tempfile.TemporaryDirectory(prefix="yomiyasu-v212-") as folder:
             a, b = os.path.join(folder, "a.md"), os.path.join(folder, "b.md")
